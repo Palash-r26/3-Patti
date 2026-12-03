@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -39,24 +39,6 @@ export function SettingsFields({
             />
           </label>
         ))}
-        <label>
-          Tie rule
-          <select value={value.tieRule} onChange={(e) => update("tieRule", e.target.value)}>
-            <option value="requesterLoses">Requester loses</option>
-            <option value="split">Split / no elimination</option>
-            <option value="hostDecides">Host decides</option>
-          </select>
-        </label>
-        <label>
-          First turn
-          <select
-            value={value.startingPlayer}
-            onChange={(e) => update("startingPlayer", e.target.value)}
-          >
-            <option value="random">Random player</option>
-            <option value="hostPick">Host picks</option>
-          </select>
-        </label>
       </div>
       {(
         [
@@ -75,7 +57,16 @@ export function SettingsFields({
             {label}
             <small>{description}</small>
           </span>
-          <Switch aria-label={label} checked={value[key]} onCheckedChange={(v) => update(key, v)} />
+          <div className="switch-control">
+            <span className={`switch-state ${value[key] ? "is-on" : ""}`}>
+              {value[key] ? "ON" : "OFF"}
+            </span>
+            <Switch
+              aria-label={label}
+              checked={value[key]}
+              onCheckedChange={(v) => update(key, v)}
+            />
+          </div>
         </div>
       ))}
     </>
@@ -84,11 +75,15 @@ export function SettingsFields({
 export function EntryForm({ mode }: { mode: "create" | "join" }) {
   const rpc = useServerFn(enterRoom);
   const [name, setName] = useState("");
-  const [roomName, setRoomName] = useState("Friday Night Arena");
+  const [roomName, setRoomName] = useState("Patti House");
   const [code, setCode] = useState("");
   const [settings, setSettings] = useState(defaults);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const actionIdRef = useRef("");
+  const resetActionId = () => {
+    actionIdRef.current = "";
+  };
   useEffect(() => {
     setCode(new URLSearchParams(window.location.search).get("code")?.toUpperCase() ?? "");
     setName(localStorage.getItem("arena-name") ?? "");
@@ -96,6 +91,16 @@ export function EntryForm({ mode }: { mode: "create" | "join" }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (pending) return;
+    const trimmedName = name.trim();
+    const trimmedRoomName = roomName.trim();
+    if (trimmedName.length < 2) {
+      setError("Display name is required (at least 2 characters).");
+      return;
+    }
+    if (mode === "create" && trimmedRoomName.length < 2) {
+      setError("Arena name is required (at least 2 characters).");
+      return;
+    }
     const parsed = settingsSchema.safeParse(settings);
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Check your room settings.");
@@ -103,19 +108,20 @@ export function EntryForm({ mode }: { mode: "create" | "join" }) {
     }
     setPending(true);
     setError("");
+    if (!actionIdRef.current) actionIdRef.current = crypto.randomUUID();
     try {
       const result = await rpc({
         data: {
           mode,
-          name,
-          roomName,
+          name: trimmedName,
+          roomName: mode === "create" ? trimmedRoomName : "Patti House",
           settings: parsed.data,
-          actionId: crypto.randomUUID(),
+          actionId: actionIdRef.current,
           ...(mode === "join" ? { code: code.trim().toUpperCase() } : {}),
         },
       });
       localStorage.setItem(`arena-session-${result.state.code}`, result.token);
-      localStorage.setItem("arena-name", name);
+      localStorage.setItem("arena-name", trimmedName);
       localStorage.setItem("arena-last-room", result.state.code);
       window.location.assign(`/room/${result.state.code}`);
     } catch (e) {
@@ -124,17 +130,14 @@ export function EntryForm({ mode }: { mode: "create" | "join" }) {
     }
   }
   return (
-    <Shell>
+    <Shell arenaName={mode === "create" ? roomName.trim() || "Patti House" : undefined}>
       <main className="container-arena page">
-        <Button variant="ghost" asChild>
-          <a href="/">
-            <ChevronLeft /> Back to arena
+        <Button variant="outline" size="icon" className="back-btn mb-3" asChild>
+          <a href="/" aria-label="Back">
+            <ChevronLeft size={18} />
           </a>
         </Button>
         <div className={mode === "join" ? "join-form" : ""}>
-          <div className="eyebrow">
-            {mode === "create" ? "YOUR TABLE. YOUR RULES." : "YOUR SEAT IS WAITING."}
-          </div>
           <h1 className="page-title">
             {mode === "create" ? "CREATE YOUR ARENA" : "JOIN THE ARENA"}
           </h1>
@@ -147,26 +150,39 @@ export function EntryForm({ mode }: { mode: "create" | "join" }) {
             <div>
               <div className="field-grid">
                 <label className={mode === "join" ? "field-full" : ""}>
-                  Your display name
+                  <span>
+                    Your display name <span className="text-[var(--primary)]">*</span>
+                  </span>
                   <input
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      resetActionId();
+                      setName(e.target.value);
+                    }}
                     minLength={2}
                     maxLength={24}
                     required
+                    aria-required="true"
                     placeholder="What do your friends call you?"
                     autoComplete="nickname"
                   />
                 </label>
                 {mode === "create" ? (
                   <label>
-                    Arena name
+                    <span>
+                      Arena name <span className="text-[var(--primary)]">*</span>
+                    </span>
                     <input
                       value={roomName}
-                      onChange={(e) => setRoomName(e.target.value)}
+                      onChange={(e) => {
+                        resetActionId();
+                        setRoomName(e.target.value);
+                      }}
                       minLength={2}
                       maxLength={40}
                       required
+                      aria-required="true"
+                      placeholder="Patti House"
                     />
                   </label>
                 ) : (
@@ -174,7 +190,10 @@ export function EntryForm({ mode }: { mode: "create" | "join" }) {
                     Room code
                     <input
                       value={code}
-                      onChange={(e) => setCode(e.target.value.toUpperCase())}
+                      onChange={(e) => {
+                        resetActionId();
+                        setCode(e.target.value.toUpperCase());
+                      }}
                       maxLength={6}
                       minLength={6}
                       pattern="[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}"
@@ -189,7 +208,13 @@ export function EntryForm({ mode }: { mode: "create" | "join" }) {
               {mode === "create" && (
                 <section className="form-section mt-7">
                   <h2>THE HOUSE RULES</h2>
-                  <SettingsFields value={settings} onChange={setSettings} />
+                  <SettingsFields
+                    value={settings}
+                    onChange={(s) => {
+                      resetActionId();
+                      setSettings(s);
+                    }}
+                  />
                 </section>
               )}
               {error && (

@@ -12,9 +12,27 @@ import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
   vite: {
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "vendor-ui",
+                test: /node_modules\/(lucide-react|@radix-ui|sonner|qrcode\.react)\//,
+              },
+              {
+                name: "vendor-router",
+                test: /node_modules\/(@tanstack|zod)\//,
+              },
+            ],
+          },
+        },
+      },
+    },
     plugins: [
       VitePWA({
-        outDir: "dist/client",
+        outDir: ".output/public",
         strategies: "generateSW",
         filename: "sw.js",
         registerType: "autoUpdate",
@@ -22,8 +40,10 @@ export default defineConfig({
         manifest: false,
         devOptions: { enabled: false },
         workbox: {
+          globDirectory: ".output/public",
           navigateFallback: null,
-          globPatterns: ["**/*.{js,css,png,ico,webmanifest}"],
+          globPatterns: ["**/*.{js,css,png,jpg,svg,ico,webmanifest}"],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: ({ request, url }) =>
@@ -32,12 +52,15 @@ export default defineConfig({
                 !url.pathname.startsWith("/api/") &&
                 !url.pathname.startsWith("/_serverFn"),
               handler: "NetworkFirst",
-              options: { networkTimeoutSeconds: 5 },
+              options: {
+                cacheName: "arena-pages",
+                networkTimeoutSeconds: 4,
+              },
             },
             {
               urlPattern: ({ url }) =>
                 url.origin === self.location.origin &&
-                /\/[\w-]+-[\w-]{8,}\.(js|css|png)$/.test(url.pathname),
+                /\/[\w-]+-[\w-]{8,}\.(js|css|png|jpg|svg)$/.test(url.pathname),
               handler: "CacheFirst",
               options: { cacheName: "arena-hashed-assets" },
             },

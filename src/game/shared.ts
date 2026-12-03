@@ -10,7 +10,7 @@ export const settingsSchema = z
     showEnabled: z.boolean().default(true),
     tieRule: z.enum(["requesterLoses", "split", "hostDecides"]).default("requesterLoses"),
     turnTimerSeconds: z.number().int().min(15).max(300).default(60),
-    autoPackDisconnected: z.boolean().default(true),
+    autoPackDisconnected: z.boolean().default(false),
     startingPlayer: z.enum(["random", "hostPick"]).default("random"),
     minPlayersToStart: z.number().int().min(2).max(8).default(2),
   })
@@ -47,6 +47,8 @@ export type Event = {
 export type RoundResult = {
   round: number;
   winner: string;
+  winners?: string[];
+  payouts?: Record<string, number>;
   amount: number;
   previous: number;
   balance: number;
@@ -78,9 +80,31 @@ export type State = {
   } | null;
   events: Event[];
   results: RoundResult[];
-  undo: Omit<State, "undo"> | null;
+  undo: Omit<State, "undo" | "events" | "results"> | null;
   sequence: number;
 };
+export const entrySchema = z
+  .object({
+    mode: z.enum(["create", "join"]),
+    name: z.string().trim().min(2).max(24),
+    roomName: z.string().trim().min(2).max(40).default("Patti House"),
+    code: z
+      .string()
+      .regex(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/)
+      .optional(),
+    settings: settingsSchema.default(() => settingsSchema.parse({})),
+    actionId: z.uuid(),
+  })
+  .strict();
+export type EntryInput = z.infer<typeof entrySchema>;
+
+export const historySchema = z
+  .object({
+    code: z.string().regex(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/),
+    token: z.string().min(40).max(100),
+  })
+  .strict();
+
 export const actionSchema = z
   .object({
     code: z.string().regex(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/),
@@ -100,6 +124,7 @@ export const actionSchema = z
       "show",
       "propose",
       "confirm",
+      "tie",
       "reject",
       "next",
       "pause",
@@ -114,6 +139,7 @@ export const actionSchema = z
     ]),
     amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     target: z.uuid().optional(),
+    targets: z.array(z.uuid()).min(2).max(8).optional(),
     accept: z.boolean().optional(),
     settings: settingsSchema.optional(),
   })
@@ -132,3 +158,22 @@ export function pageHead(title: string, description: string) {
   };
 }
 export const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+export function remainingSeconds(deadline: number, localNow: number, clockOffset = 0): number {
+  if (!deadline || !localNow) return 0;
+  return Math.max(0, Math.ceil((deadline - (localNow + clockOffset)) / 1000));
+}
+
+export function getRoomRedirect(
+  view: "lobby" | "game" | "history",
+  status: State["status"] | undefined,
+  code: string,
+): string | null {
+  if (!status) return null;
+  if (view === "lobby" && ["ACTIVE", "REVIEW", "COMPLETED"].includes(status)) {
+    return `/game/${code}`;
+  }
+  if (view === "game" && status === "LOBBY") {
+    return `/room/${code}`;
+  }
+  return null;
+}

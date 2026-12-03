@@ -1,3 +1,5 @@
+const WARM_OFFLINE_ROUTES = ["/", "/offline-table", "/rules", "/settings", "/install", "/offline"];
+
 export async function registerArenaWorker() {
   if (!("serviceWorker" in navigator)) return;
   const host = window.location.hostname.toLowerCase();
@@ -36,8 +38,15 @@ export async function registerArenaWorker() {
   });
   try {
     await navigator.serviceWorker.ready;
-    const cache = await caches.open(`workbox-runtime-${registration.scope}`);
-    if (!(await cache.match(location.pathname))) await cache.add(location.pathname);
+    const cache = await caches.open("arena-pages");
+    const routes = Array.from(new Set([...WARM_OFFLINE_ROUTES, location.pathname]));
+    await Promise.allSettled(
+      routes.map(async (route) => {
+        if (!(await cache.match(route))) {
+          await cache.add(route);
+        }
+      }),
+    );
   } catch {
     /* Offline first visits have no navigations to seed. */
   }

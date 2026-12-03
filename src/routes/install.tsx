@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Shell } from "@/components/arena/shell";
 import { Button } from "@/components/ui/button";
-import { Download, Smartphone, Check, Share2, Plus } from "lucide-react";
+import { Download, Smartphone, Check, Share2, Plus, ChevronLeft } from "lucide-react";
 import { pageHead } from "@/game/shared";
 export const Route = createFileRoute("/install")({
   head: () =>
@@ -36,8 +36,12 @@ function Install() {
   return (
     <Shell>
       <main className="container-arena page max-w-2xl">
-        <div className="eyebrow">ALWAYS READY FOR GAME NIGHT</div>
-        <h1 className="page-title">YOUR ARENA. ONE TAP AWAY.</h1>
+        <Button variant="outline" size="icon" className="back-btn mb-3" asChild>
+          <a href="/" aria-label="Back">
+            <ChevronLeft size={18} />
+          </a>
+        </Button>
+        <h1 className="page-title">INSTALL APP</h1>
         <p className="page-subtitle">Add Teen Patti Arena to your home screen.</p>
         <div className="brand-mark mx-auto my-8 w-24 h-24 text-6xl">♠</div>
         <Button

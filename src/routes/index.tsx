@@ -12,9 +12,11 @@ import {
   ScanLine,
   Coins,
   ArrowUpRight,
+  BookOpen,
+  WifiOff,
   Check,
 } from "lucide-react";
-import arena from "@/assets/arena.asset.json";
+import arenaUrl from "@/assets/teen-patti-arena.jpg";
 import { pageHead } from "@/game/shared";
 export const Route = createFileRoute("/")({
   head: () => {
@@ -25,8 +27,8 @@ export const Route = createFileRoute("/")({
     return {
       meta: [
         ...head.meta,
-        { property: "og:image", content: arena.url },
-        { name: "twitter:image", content: arena.url },
+        { property: "og:image", content: arenaUrl },
+        { name: "twitter:image", content: arenaUrl },
       ],
     };
   },
@@ -41,19 +43,16 @@ function Index() {
         <section className="hero">
           <img
             className="hero-art"
-            src={arena.url}
+            src={arenaUrl}
             alt="A red and blue boxing arena with virtual chips and face-down playing cards"
           />
           <div className="container-arena hero-content">
-            <div className="eyebrow">GAME NIGHT HAS A NEW HOME</div>
             <h1>
               TEEN PATTI<span>ARENA.</span>
             </h1>
             <p className="tagline">Your Cards. Your Friends. Your Arena.</p>
             <p className="hero-description">
-              The companion for your physical-card game.
-              <br />
-              Bring the deck. We’ll keep track of the action.
+              Bring your own physical deck. Track turns, chips, and the pot together.
             </p>
             <div className="hero-buttons max-w-[420px]">
               <Button className="hero-button" asChild>
@@ -64,6 +63,13 @@ function Index() {
               <Button variant="outline" className="hero-button" asChild>
                 <a href="/join-room">
                   <Users /> JOIN ROOM <ArrowRight />
+                </a>
+              </Button>
+            </div>
+            <div className="mt-3">
+              <Button variant="outline" className="h-9 rounded-full px-4 text-xs" asChild>
+                <a href="/offline-table">
+                  <WifiOff size={13} /> OFFLINE CENTER TABLE (1 DEVICE)
                 </a>
               </Button>
             </div>
@@ -116,12 +122,13 @@ function Index() {
         <section className="container-arena section" id="how-to-play">
           <div className="section-heading">
             <div>
-              <div className="eyebrow mb-3">LESS SETUP. MORE PLAY.</div>
               <h2>THE TABLE IS YOURS.</h2>
             </div>
-            <Button variant="ghost" asChild>
+            <Button className="rules-cta-btn" asChild>
               <a href="/rules">
-                Learn the rules <ArrowUpRight />
+                <BookOpen size={15} />
+                <span>Learn the rules</span>
+                <ArrowUpRight size={15} />
               </a>
             </Button>
           </div>
@@ -137,7 +144,7 @@ function Index() {
                 n: "02",
                 icon: Spade,
                 title: "DEAL THE REAL CARDS.",
-                text: "Your deck, your table. Keep your hand to yourself — just like it should be.",
+                text: "Your deck, your table. Keep your hand to yourself, just like it should be.",
               },
               {
                 n: "03",

@@ -14,6 +14,7 @@ import { Route as CreateRoomRouteImport } from './routes/create-room'
 import { Route as InstallRouteImport } from './routes/install'
 import { Route as JoinRoomRouteImport } from './routes/join-room'
 import { Route as OfflineRouteImport } from './routes/offline'
+import { Route as OfflineTableRouteImport } from './routes/offline-table'
 import { Route as RulesRouteImport } from './routes/rules'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as GameRoomCodeRouteImport } from './routes/game.$roomCode'
@@ -43,6 +44,11 @@ const JoinRoomRoute = JoinRoomRouteImport.update({
 const OfflineRoute = OfflineRouteImport.update({
   id: '/offline',
   path: '/offline',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OfflineTableRoute = OfflineTableRouteImport.update({
+  id: '/offline-table',
+  path: '/offline-table',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RulesRoute = RulesRouteImport.update({
@@ -77,6 +83,7 @@ export interface FileRoutesByFullPath {
   '/install': typeof InstallRoute
   '/join-room': typeof JoinRoomRoute
   '/offline': typeof OfflineRoute
+  '/offline-table': typeof OfflineTableRoute
   '/rules': typeof RulesRoute
   '/settings': typeof SettingsRoute
   '/game/$roomCode': typeof GameRoomCodeRoute
@@ -89,6 +96,7 @@ export interface FileRoutesByTo {
   '/install': typeof InstallRoute
   '/join-room': typeof JoinRoomRoute
   '/offline': typeof OfflineRoute
+  '/offline-table': typeof OfflineTableRoute
   '/rules': typeof RulesRoute
   '/settings': typeof SettingsRoute
   '/game/$roomCode': typeof GameRoomCodeRoute
@@ -102,6 +110,7 @@ export interface FileRoutesById {
   '/install': typeof InstallRoute
   '/join-room': typeof JoinRoomRoute
   '/offline': typeof OfflineRoute
+  '/offline-table': typeof OfflineTableRoute
   '/rules': typeof RulesRoute
   '/settings': typeof SettingsRoute
   '/game/$roomCode': typeof GameRoomCodeRoute
@@ -116,6 +125,7 @@ export interface FileRouteTypes {
     | '/install'
     | '/join-room'
     | '/offline'
+    | '/offline-table'
     | '/rules'
     | '/settings'
     | '/game/$roomCode'
@@ -128,6 +138,7 @@ export interface FileRouteTypes {
     | '/install'
     | '/join-room'
     | '/offline'
+    | '/offline-table'
     | '/rules'
     | '/settings'
     | '/game/$roomCode'
@@ -140,6 +151,7 @@ export interface FileRouteTypes {
     | '/install'
     | '/join-room'
     | '/offline'
+    | '/offline-table'
     | '/rules'
     | '/settings'
     | '/game/$roomCode'
@@ -153,6 +165,7 @@ export interface RootRouteChildren {
   InstallRoute: typeof InstallRoute
   JoinRoomRoute: typeof JoinRoomRoute
   OfflineRoute: typeof OfflineRoute
+  OfflineTableRoute: typeof OfflineTableRoute
   RulesRoute: typeof RulesRoute
   SettingsRoute: typeof SettingsRoute
   GameRoomCodeRoute: typeof GameRoomCodeRoute
@@ -195,6 +208,13 @@ declare module '@tanstack/react-router' {
       path: '/offline'
       fullPath: '/offline'
       preLoaderRoute: typeof OfflineRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/offline-table': {
+      id: '/offline-table'
+      path: '/offline-table'
+      fullPath: '/offline-table'
+      preLoaderRoute: typeof OfflineTableRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/rules': {
@@ -241,6 +261,7 @@ const rootRouteChildren: RootRouteChildren = {
   InstallRoute: InstallRoute,
   JoinRoomRoute: JoinRoomRoute,
   OfflineRoute: OfflineRoute,
+  OfflineTableRoute: OfflineTableRoute,
   RulesRoute: RulesRoute,
   SettingsRoute: SettingsRoute,
   GameRoomCodeRoute: GameRoomCodeRoute,

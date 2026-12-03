@@ -4,12 +4,14 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Toaster } from "sonner";
+import { ArenaLoader } from "@/components/arena/shell";
 import { registerArenaWorker } from "@/lib/pwa";
 
 import appCss from "../styles.css?url";
@@ -102,9 +104,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "icon", href: "/favicon.ico", sizes: "any" },
       { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "apple-touch-icon", href: "/icons/arena-192.png" },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap",
@@ -119,9 +124,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var t=localStorage.getItem('arena-theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}",
+          }}
+        />
       </head>
       <body>
         {children}
@@ -133,15 +144,24 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const isRouting = useRouterState({ select: (s) => s.isLoading });
+  const [refreshOverlay, setRefreshOverlay] = useState(true);
   useEffect(() => {
     void registerArenaWorker().catch(() => undefined);
+    const timer = setTimeout(() => setRefreshOverlay(false), 450);
+    return () => clearTimeout(timer);
   }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
+      {(refreshOverlay || isRouting) && (
+        <div className="global-refresh-overlay">
+          <ArenaLoader label="Preparing your arena…" />
+        </div>
+      )}
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
-      <Toaster theme="dark" position="top-center" />
+      <Toaster theme="dark" position="top-center" visibleToasts={2} duration={2800} closeButton />
     </QueryClientProvider>
   );
 }

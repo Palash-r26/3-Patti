@@ -6,9 +6,9 @@ import {
   type Action,
   type Settings,
 } from "./shared";
-import { getLegalBets as legalBets, checkSideshowRequest, checkShow } from "./betting.js";
+import { getChaalOptions, isLegalBetAmount, checkSideshowRequest, checkShow } from "./betting.js";
 import { neighbourActive } from "./turn.js";
-import { isMoney, isPositiveMoney } from "./money.js";
+import { isMoney, isPositiveMoney, splitPot } from "./money.js";
 import { roundState } from "./round-state.js";
 import { SYSTEM_ACTOR } from "./types.js";
 export function newPlayer(id: string, name: string, settings: Settings, now: number): Player {
@@ -59,11 +59,14 @@ export function newRoom(
 export const active = (s: State) => s.players.filter((p) => !p.removed && p.status === "ACTIVE");
 export const chips = (s: State) => s.players.reduce((n, p) => n + p.balance, 0) + s.pot;
 export function getLegalBets(s: State, id: string): number[] {
-  return legalBets(roundState(s), id);
+  return getChaalOptions(roundState(s), id);
+}
+export function isLegalBet(s: State, id: string, amount: number): boolean {
+  return isLegalBetAmount(roundState(s), id, amount);
 }
 export function previousActive(s: State, id: string) {
   const previous = neighbourActive(roundState(s), id, -1);
-  return s.players.find(p => p.id === previous?.id);
+  return s.players.find((p) => p.id === previous?.id);
 }
 export const canSideshow = (s: State, id: string) => checkSideshowRequest(roundState(s), id).ok;
 export const showCheck = (s: State, id: string) => checkShow(roundState(s), id);
@@ -71,12 +74,21 @@ function fail(code: string): never {
   throw new Error(code);
 }
 function validateState(s: State) {
-  if (!isMoney(s.pot) || !isPositiveMoney(s.stake) || !isMoney(chips(s)) ||
-    !isMoney(s.sequence) || !isMoney(s.turnNumber) ||
-    new Set(s.players.map(p => p.id)).size !== s.players.length ||
-    s.players.some(p => !isMoney(p.balance) || !isMoney(p.contribution))) fail("VALIDATION_ERROR");
-  if (["ACTIVE", "REVIEW"].includes(s.status) &&
-    s.players.reduce((total, p) => total + p.contribution, 0) !== s.pot) fail("CHIP_CONSERVATION");
+  if (
+    !isMoney(s.pot) ||
+    !isPositiveMoney(s.stake) ||
+    !isMoney(chips(s)) ||
+    !isMoney(s.sequence) ||
+    !isMoney(s.turnNumber) ||
+    new Set(s.players.map((p) => p.id)).size !== s.players.length ||
+    s.players.some((p) => !isMoney(p.balance) || !isMoney(p.contribution))
+  )
+    fail("VALIDATION_ERROR");
+  if (
+    ["ACTIVE", "REVIEW"].includes(s.status) &&
+    s.players.reduce((total, p) => total + p.contribution, 0) !== s.pot
+  )
+    fail("CHIP_CONSERVATION");
 }
 function nextTurn(s: State, id: string, now: number) {
   const i = s.players.findIndex((p) => p.id === id);
@@ -91,6 +103,57 @@ function nextTurn(s: State, id: string, now: number) {
   s.sideshowUsedThisTurn = false;
   s.deadline = now + s.settings.turnTimerSeconds * 1000;
 }
+function settleWinner(s: State, winner: Player, now: number) {
+  s.proposal = winner.id;
+  const amount = s.pot;
+  const previous = winner.balance;
+  winner.balance += amount;
+  s.pot = 0;
+  s.sideshow = null;
+  s.deadline = 0;
+  s.status = "COMPLETED";
+  s.results.push({
+    round: s.round,
+    winner: winner.id,
+    amount,
+    previous,
+    balance: winner.balance,
+    duration: now - s.started,
+  });
+  s.undo = null;
+}
+
+function settleSplit(s: State, winners: Player[], now: number) {
+  const amount = s.pot;
+  const shares = splitPot(amount, winners.length);
+  const payouts: Record<string, number> = {};
+  let firstPrev = 0;
+  let firstBal = 0;
+  winners.forEach((w, idx) => {
+    const share = shares[idx] ?? 0;
+    if (idx === 0) firstPrev = w.balance;
+    w.balance += share;
+    payouts[w.id] = share;
+    if (idx === 0) firstBal = w.balance;
+  });
+  s.proposal = winners[0]?.id ?? null;
+  s.pot = 0;
+  s.sideshow = null;
+  s.deadline = 0;
+  s.status = "COMPLETED";
+  s.results.push({
+    round: s.round,
+    winner: winners[0]?.id ?? "",
+    winners: winners.map((w) => w.id),
+    payouts,
+    amount,
+    previous: firstPrev,
+    balance: firstBal,
+    duration: now - s.started,
+  });
+  s.undo = null;
+}
+
 function fold(s: State, p: Player, now: number) {
   if (s.sideshow && [s.sideshow.requester, s.sideshow.target].includes(p.id)) {
     s.sideshow = null;
@@ -100,10 +163,9 @@ function fold(s: State, p: Player, now: number) {
   if (active(s).length === 0) fail("ILLEGAL_ACTION");
   if (s.proposal === p.id) s.proposal = null;
   if (active(s).length === 1) {
-    s.status = "REVIEW";
-    s.proposal = active(s)[0]?.id ?? null;
-    s.sideshow = null;
-    s.deadline = 0;
+    const winner = active(s)[0];
+    if (!winner) fail("ILLEGAL_ACTION");
+    settleWinner(s, winner, now);
   } else if (s.turn === p.id) nextTurn(s, p.id, now);
 }
 function bootRound(s: State, now: number, pick: string | undefined) {
@@ -135,12 +197,12 @@ function bootRound(s: State, now: number, pick: string | undefined) {
 export function applyAction(
   input: State,
   actor: string,
-  a: Pick<Action, "type" | "actionId" | "amount" | "target" | "accept" | "settings">,
+  a: Pick<Action, "type" | "actionId" | "amount" | "target" | "targets" | "accept" | "settings">,
   now: number,
 ): State {
   validateState(input);
   if (!a.actionId || !isMoney(now)) fail("VALIDATION_ERROR");
-  if (!input.players.some(p => p.id === actor && !p.removed)) fail("INVALID_SESSION");
+  if (!input.players.some((p) => p.id === actor && !p.removed)) fail("INVALID_SESSION");
   if (input.events.some((e) => e.id === a.actionId)) return input;
   const s = structuredClone(input);
   const p = s.players.find((p) => p.id === actor && !p.removed);
@@ -154,9 +216,9 @@ export function applyAction(
     if (p.status !== "ACTIVE") fail("ILLEGAL_ACTION");
   };
   const before = chips(s);
-  const undoable = ["bet", "pack", "seen", "sideshow-result", "show"];
+  const undoable = ["bet", "pack", "seen", "sideshow-result"];
   if (undoable.includes(a.type)) {
-    const { undo, ...snapshot } = structuredClone(input);
+    const { undo: _u, events: _e, results: _r, ...snapshot } = structuredClone(input);
     s.undo = snapshot;
   }
   switch (a.type) {
@@ -196,12 +258,13 @@ export function applyAction(
       }
       break;
     case "seen":
-      if (s.status !== "ACTIVE" || p.status !== "ACTIVE" || s.paused || s.sideshow || p.seen) fail("ILLEGAL_ACTION");
+      if (s.status !== "ACTIVE" || p.status !== "ACTIVE" || s.paused || s.sideshow || p.seen)
+        fail("ILLEGAL_ACTION");
       p.seen = true;
       break;
     case "bet":
       onTurn();
-      if (!a.amount || !getLegalBets(s, actor).includes(a.amount)) fail("ILLEGAL_ACTION");
+      if (!a.amount || !isLegalBet(s, actor, a.amount)) fail("ILLEGAL_ACTION");
       p.balance -= a.amount;
       p.contribution += a.amount;
       s.pot += a.amount;
@@ -227,7 +290,13 @@ export function applyAction(
       }
       break;
     case "respond":
-      if (s.paused || !s.sideshow || s.sideshow.target !== actor || s.sideshow.status !== "PENDING" || typeof a.accept !== "boolean")
+      if (
+        s.paused ||
+        !s.sideshow ||
+        s.sideshow.target !== actor ||
+        s.sideshow.status !== "PENDING" ||
+        typeof a.accept !== "boolean"
+      )
         fail("ILLEGAL_ACTION");
       if (a.accept) {
         s.sideshow.status = "ACCEPTED";
@@ -240,7 +309,12 @@ export function applyAction(
     case "sideshow-result":
       {
         const side = s.sideshow;
-        if (s.paused || !side || side.status !== "ACCEPTED" || (actor !== side.requester && actor !== s.host))
+        if (
+          s.paused ||
+          !side ||
+          side.status !== "ACCEPTED" ||
+          (actor !== side.requester && actor !== s.host)
+        )
           fail("ILLEGAL_ACTION");
         let loser = a.target;
         if (!loser) {
@@ -273,14 +347,12 @@ export function applyAction(
         s.pot += cost;
         s.status = "REVIEW";
         s.showRequester = actor;
+        s.undo = null;
       }
       break;
     case "propose":
-      if (
-        s.status !== "REVIEW" ||
-        p.status !== "ACTIVE" ||
-        !active(s).some((q) => q.id === a.target)
-      )
+      host();
+      if (s.status !== "REVIEW" || !active(s).some((q) => q.id === a.target))
         fail("ILLEGAL_ACTION");
       s.proposal = a.target ?? null;
       break;
@@ -292,24 +364,32 @@ export function applyAction(
     case "confirm":
       host();
       if (s.status === "COMPLETED") return input;
-      if (s.status !== "REVIEW" || !s.proposal) fail("ILLEGAL_ACTION");
+      if (s.status !== "REVIEW") fail("ILLEGAL_ACTION");
       {
-        const q = active(s).find((q) => q.id === s.proposal);
+        const winnerId = a.target ?? s.proposal;
+        if (!winnerId) fail("ILLEGAL_ACTION");
+        const q = active(s).find((q) => q.id === winnerId);
         if (!q) fail("ILLEGAL_ACTION");
-        const amount = s.pot;
-        const previous = q.balance;
-        q.balance += amount;
-        s.pot = 0;
-        s.status = "COMPLETED";
-        s.results.push({
-          round: s.round,
-          winner: q.id,
-          amount,
-          previous,
-          balance: q.balance,
-          duration: now - s.started,
-        });
-        s.undo = null;
+        settleWinner(s, q, now);
+      }
+      break;
+    case "tie":
+      host();
+      if (s.status === "COMPLETED") return input;
+      if (s.status !== "REVIEW") fail("ILLEGAL_ACTION");
+      {
+        const contenders = active(s);
+        const ids = a.targets?.length
+          ? Array.from(new Set(a.targets))
+          : contenders.map((q) => q.id);
+        if (ids.length < 2) fail("ILLEGAL_ACTION");
+        const winners: Player[] = [];
+        for (const id of ids) {
+          const contender = contenders.find((q) => q.id === id);
+          if (!contender) fail("ILLEGAL_ACTION");
+          winners.push(contender);
+        }
+        settleSplit(s, winners, now);
       }
       break;
     case "correct":
@@ -339,18 +419,21 @@ export function applyAction(
       if (s.status !== "ACTIVE" || !s.paused) fail("ILLEGAL_ACTION");
       s.paused = false;
       s.deadline = now + s.settings.turnTimerSeconds * 1000;
-      if (s.sideshow) s.sideshow.deadline = now + (s.sideshow.status === "PENDING" ? 30000 : 120000);
+      if (s.sideshow)
+        s.sideshow.deadline = now + (s.sideshow.status === "PENDING" ? 30000 : 120000);
       break;
     case "undo":
       host();
       if (s.status !== "ACTIVE" || !s.undo) fail("ILLEGAL_ACTION");
       {
         const events = s.events;
+        const results = s.results;
         const sequence = s.sequence;
         const turnNumber = s.turnNumber;
         const restored = s.undo;
         Object.assign(s, restored);
         s.events = events;
+        s.results = results;
         s.sequence = sequence;
         s.turnNumber = turnNumber + 1;
         s.undo = null;
@@ -423,26 +506,40 @@ export function expireRound(input: State, now: number, actionId?: string): State
   if (!isMoney(now)) fail("VALIDATION_ERROR");
   if (input.status !== "ACTIVE" || input.paused) return input;
   const side = input.sideshow;
-  const turn = input.players.find(p => p.id === input.turn);
+  const turn = input.players.find((p) => p.id === input.turn);
   const sideExpired = side && now >= side.deadline;
-  const turnExpired = !side && input.settings.autoPackDisconnected && turn &&
-    now >= input.deadline && now - turn.lastSeen > 15000;
+  const turnExpired =
+    !side &&
+    input.settings.autoPackDisconnected &&
+    turn &&
+    now >= input.deadline &&
+    now - turn.lastSeen > 15000;
   if (!sideExpired && !turnExpired) return input;
   const s = structuredClone(input);
-  const id = actionId ?? `timeout:${s.round}:${s.turnNumber}:${side ? `${side.status}:${side.deadline}` : s.deadline}`;
-  if (s.events.some(e => e.id === id)) return input;
+  const id =
+    actionId ??
+    `timeout:${s.round}:${s.turnNumber}:${side ? `${side.status}:${side.deadline}` : s.deadline}`;
+  if (s.events.some((e) => e.id === id)) return input;
   if (sideExpired && side) {
     s.sideshow = null;
     s.sideshowUsedThisTurn = true;
     if (side.status === "ACCEPTED") nextTurn(s, side.requester, now);
     else s.deadline = now + s.settings.turnTimerSeconds * 1000;
   } else {
-    const player = s.players.find(p => p.id === s.turn && p.status === "ACTIVE" && !p.removed);
+    const player = s.players.find((p) => p.id === s.turn && p.status === "ACTIVE" && !p.removed);
     if (!player) fail("STALE_TIMEOUT");
     fold(s, player, now);
   }
   s.undo = null;
-  s.events.push({ id, at: now, actor: SYSTEM_ACTOR, type: side ? "sideshow-timeout" : "timeout-pack", amount: 0, round: s.round, turn: input.turnNumber });
+  s.events.push({
+    id,
+    at: now,
+    actor: SYSTEM_ACTOR,
+    type: side ? "sideshow-timeout" : "timeout-pack",
+    amount: 0,
+    round: s.round,
+    turn: input.turnNumber,
+  });
   s.sequence++;
   validateState(s);
   return s;

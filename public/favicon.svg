@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#101116" />
+  <g transform="translate(32 32) skewX(-7) translate(-32 -32)">
+    <rect
+      x="13"
+      y="8"
+      width="38"
+      height="48"
+      rx="4"
+      fill="#181920"
+      stroke="#e12d39"
+      stroke-width="3.5"
+    />
+    <path
+      d="M32 18 C25 26 19 31 19 37 C19 41.5 22.5 44.5 26.8 44.5 C29 44.5 30.6 43.4 31.4 42 C31.1 45 29.8 47.2 27.6 48.5 H36.4 C34.2 47.2 32.9 45 32.6 42 C33.4 43.4 35 44.5 37.2 44.5 C41.5 44.5 45 41.5 45 37 C45 31 39 26 32 18 Z"
+      fill="#e12d39"
+    />
+  </g>
+</svg>
