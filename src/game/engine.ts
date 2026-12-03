@@ -1,0 +1,449 @@
+import {
+  defaults,
+  settingsSchema,
+  type State,
+  type Player,
+  type Action,
+  type Settings,
+} from "./shared";
+import { getLegalBets as legalBets, checkSideshowRequest, checkShow } from "./betting.js";
+import { neighbourActive } from "./turn.js";
+import { isMoney, isPositiveMoney } from "./money.js";
+import { roundState } from "./round-state.js";
+import { SYSTEM_ACTOR } from "./types.js";
+export function newPlayer(id: string, name: string, settings: Settings, now: number): Player {
+  return {
+    id,
+    name,
+    balance: settings.startingBalance,
+    ready: false,
+    seen: false,
+    status: "ACTIVE",
+    contribution: 0,
+    removed: false,
+    joined: now,
+    lastSeen: now,
+  };
+}
+export function newRoom(
+  code: string,
+  name: string,
+  player: Player,
+  settings: Settings = defaults,
+): State {
+  return {
+    code,
+    name,
+    host: player.id,
+    settings,
+    players: [player],
+    status: "LOBBY",
+    round: 0,
+    pot: 0,
+    stake: settings.boot,
+    turn: "",
+    turnNumber: 0,
+    deadline: 0,
+    started: 0,
+    paused: false,
+    sideshowUsedThisTurn: false,
+    proposal: null,
+    showRequester: null,
+    sideshow: null,
+    events: [],
+    results: [],
+    undo: null,
+    sequence: 0,
+  };
+}
+export const active = (s: State) => s.players.filter((p) => !p.removed && p.status === "ACTIVE");
+export const chips = (s: State) => s.players.reduce((n, p) => n + p.balance, 0) + s.pot;
+export function getLegalBets(s: State, id: string): number[] {
+  return legalBets(roundState(s), id);
+}
+export function previousActive(s: State, id: string) {
+  const previous = neighbourActive(roundState(s), id, -1);
+  return s.players.find(p => p.id === previous?.id);
+}
+export const canSideshow = (s: State, id: string) => checkSideshowRequest(roundState(s), id).ok;
+export const showCheck = (s: State, id: string) => checkShow(roundState(s), id);
+function fail(code: string): never {
+  throw new Error(code);
+}
+function validateState(s: State) {
+  if (!isMoney(s.pot) || !isPositiveMoney(s.stake) || !isMoney(chips(s)) ||
+    !isMoney(s.sequence) || !isMoney(s.turnNumber) ||
+    new Set(s.players.map(p => p.id)).size !== s.players.length ||
+    s.players.some(p => !isMoney(p.balance) || !isMoney(p.contribution))) fail("VALIDATION_ERROR");
+  if (["ACTIVE", "REVIEW"].includes(s.status) &&
+    s.players.reduce((total, p) => total + p.contribution, 0) !== s.pot) fail("CHIP_CONSERVATION");
+}
+function nextTurn(s: State, id: string, now: number) {
+  const i = s.players.findIndex((p) => p.id === id);
+  for (let k = 1; k <= s.players.length; k++) {
+    const p = s.players[(i + k) % s.players.length];
+    if (p && !p.removed && p.status === "ACTIVE") {
+      s.turn = p.id;
+      break;
+    }
+  }
+  s.turnNumber++;
+  s.sideshowUsedThisTurn = false;
+  s.deadline = now + s.settings.turnTimerSeconds * 1000;
+}
+function fold(s: State, p: Player, now: number) {
+  if (s.sideshow && [s.sideshow.requester, s.sideshow.target].includes(p.id)) {
+    s.sideshow = null;
+    s.deadline = now + s.settings.turnTimerSeconds * 1000;
+  }
+  p.status = "FOLDED";
+  if (active(s).length === 0) fail("ILLEGAL_ACTION");
+  if (s.proposal === p.id) s.proposal = null;
+  if (active(s).length === 1) {
+    s.status = "REVIEW";
+    s.proposal = active(s)[0]?.id ?? null;
+    s.sideshow = null;
+    s.deadline = 0;
+  } else if (s.turn === p.id) nextTurn(s, p.id, now);
+}
+function bootRound(s: State, now: number, pick: string | undefined) {
+  s.round++;
+  s.pot = 0;
+  s.stake = s.settings.boot;
+  s.status = "ACTIVE";
+  s.proposal = null;
+  s.showRequester = null;
+  s.sideshow = null;
+  s.sideshowUsedThisTurn = false;
+  s.paused = false;
+  s.started = now;
+  s.turnNumber = 1;
+  for (const p of s.players) {
+    p.contribution = 0;
+    p.seen = !s.settings.blindEnabled;
+    p.status = p.removed || p.balance < s.settings.boot ? "OUT" : "ACTIVE";
+    if (p.status === "ACTIVE") {
+      p.balance -= s.settings.boot;
+      p.contribution = s.settings.boot;
+      s.pot += s.settings.boot;
+    }
+  }
+  if (active(s).length < 2) fail("INSUFFICIENT_BALANCE");
+  s.turn = active(s).find((p) => p.id === pick)?.id ?? active(s)[0]?.id ?? "";
+  s.deadline = now + s.settings.turnTimerSeconds * 1000;
+}
+export function applyAction(
+  input: State,
+  actor: string,
+  a: Pick<Action, "type" | "actionId" | "amount" | "target" | "accept" | "settings">,
+  now: number,
+): State {
+  validateState(input);
+  if (!a.actionId || !isMoney(now)) fail("VALIDATION_ERROR");
+  if (!input.players.some(p => p.id === actor && !p.removed)) fail("INVALID_SESSION");
+  if (input.events.some((e) => e.id === a.actionId)) return input;
+  const s = structuredClone(input);
+  const p = s.players.find((p) => p.id === actor && !p.removed);
+  if (!p) fail("INVALID_SESSION");
+  const host = () => {
+    if (s.host !== actor) fail("NOT_HOST");
+  };
+  const onTurn = () => {
+    if (s.status !== "ACTIVE" || s.paused || s.sideshow) fail("ILLEGAL_ACTION");
+    if (s.turn !== actor) fail("NOT_YOUR_TURN");
+    if (p.status !== "ACTIVE") fail("ILLEGAL_ACTION");
+  };
+  const before = chips(s);
+  const undoable = ["bet", "pack", "seen", "sideshow-result", "show"];
+  if (undoable.includes(a.type)) {
+    const { undo, ...snapshot } = structuredClone(input);
+    s.undo = snapshot;
+  }
+  switch (a.type) {
+    case "snapshot":
+      return s;
+    case "ready":
+      if (s.status !== "LOBBY") fail("GAME_ALREADY_STARTED");
+      p.ready = !p.ready;
+      break;
+    case "settings":
+      host();
+      if (s.status !== "LOBBY" || !a.settings) fail("GAME_ALREADY_STARTED");
+      s.settings = settingsSchema.parse(a.settings);
+      if (s.players.filter((p) => !p.removed).length > s.settings.maxPlayers) fail("ROOM_FULL");
+      for (const q of s.players) q.balance = s.settings.startingBalance;
+      break;
+    case "start":
+      host();
+      if (s.status !== "LOBBY") fail("GAME_ALREADY_STARTED");
+      if (
+        s.players.filter((p) => !p.removed).length < s.settings.minPlayersToStart ||
+        s.players.some((p) => !p.removed && !p.ready)
+      )
+        fail("ILLEGAL_ACTION");
+      bootRound(s, now, a.target);
+      break;
+    case "next":
+      host();
+      if (s.status !== "COMPLETED") fail("ILLEGAL_ACTION");
+      {
+        const i = s.players.findIndex((p) => p.id === s.turn);
+        const rotated = s.players
+          .slice(i + 1)
+          .concat(s.players.slice(0, i + 1))
+          .find((p) => !p.removed && p.balance >= s.settings.boot);
+        bootRound(s, now, rotated?.id);
+      }
+      break;
+    case "seen":
+      if (s.status !== "ACTIVE" || p.status !== "ACTIVE" || s.paused || s.sideshow || p.seen) fail("ILLEGAL_ACTION");
+      p.seen = true;
+      break;
+    case "bet":
+      onTurn();
+      if (!a.amount || !getLegalBets(s, actor).includes(a.amount)) fail("ILLEGAL_ACTION");
+      p.balance -= a.amount;
+      p.contribution += a.amount;
+      s.pot += a.amount;
+      s.stake = p.seen ? a.amount / 2 : a.amount;
+      nextTurn(s, actor, now);
+      break;
+    case "pack":
+      onTurn();
+      fold(s, p, now);
+      break;
+    case "sideshow":
+      onTurn();
+      {
+        const check = checkSideshowRequest(roundState(s), actor);
+        if (!check.ok) fail(check.code);
+        s.sideshowUsedThisTurn = true;
+        s.sideshow = {
+          requester: actor,
+          target: check.value.targetId,
+          status: "PENDING",
+          deadline: now + 30000,
+        };
+      }
+      break;
+    case "respond":
+      if (s.paused || !s.sideshow || s.sideshow.target !== actor || s.sideshow.status !== "PENDING" || typeof a.accept !== "boolean")
+        fail("ILLEGAL_ACTION");
+      if (a.accept) {
+        s.sideshow.status = "ACCEPTED";
+        s.sideshow.deadline = now + 120000;
+      } else {
+        s.sideshow = null;
+        s.deadline = now + s.settings.turnTimerSeconds * 1000;
+      }
+      break;
+    case "sideshow-result":
+      {
+        const side = s.sideshow;
+        if (s.paused || !side || side.status !== "ACCEPTED" || (actor !== side.requester && actor !== s.host))
+          fail("ILLEGAL_ACTION");
+        let loser = a.target;
+        if (!loser) {
+          if (s.settings.tieRule === "requesterLoses") loser = side.requester;
+          else if (s.settings.tieRule === "split") {
+            s.sideshow = null;
+            nextTurn(s, side.requester, now);
+            break;
+          } else {
+            host();
+            fail("ILLEGAL_ACTION");
+          }
+        }
+        if (loser !== side.target && loser !== side.requester) fail("ILLEGAL_ACTION");
+        const q = s.players.find((p) => p.id === loser);
+        if (!q) fail("ILLEGAL_ACTION");
+        s.sideshow = null;
+        fold(s, q, now);
+        if (s.status === "ACTIVE" && s.turn === side.requester) nextTurn(s, side.requester, now);
+      }
+      break;
+    case "show":
+      onTurn();
+      {
+        const check = checkShow(roundState(s), actor);
+        if (!check.ok) fail(check.code);
+        const { cost } = check.value;
+        p.balance -= cost;
+        p.contribution += cost;
+        s.pot += cost;
+        s.status = "REVIEW";
+        s.showRequester = actor;
+      }
+      break;
+    case "propose":
+      if (
+        s.status !== "REVIEW" ||
+        p.status !== "ACTIVE" ||
+        !active(s).some((q) => q.id === a.target)
+      )
+        fail("ILLEGAL_ACTION");
+      s.proposal = a.target ?? null;
+      break;
+    case "reject":
+      host();
+      if (s.status !== "REVIEW") fail("ILLEGAL_ACTION");
+      s.proposal = null;
+      break;
+    case "confirm":
+      host();
+      if (s.status === "COMPLETED") return input;
+      if (s.status !== "REVIEW" || !s.proposal) fail("ILLEGAL_ACTION");
+      {
+        const q = active(s).find((q) => q.id === s.proposal);
+        if (!q) fail("ILLEGAL_ACTION");
+        const amount = s.pot;
+        const previous = q.balance;
+        q.balance += amount;
+        s.pot = 0;
+        s.status = "COMPLETED";
+        s.results.push({
+          round: s.round,
+          winner: q.id,
+          amount,
+          previous,
+          balance: q.balance,
+          duration: now - s.started,
+        });
+        s.undo = null;
+      }
+      break;
+    case "correct":
+      host();
+      if (s.status !== "COMPLETED") fail("ILLEGAL_ACTION");
+      {
+        const result = s.results.at(-1);
+        const old = s.players.find((p) => p.id === result?.winner);
+        const winner = active(s).find((p) => p.id === a.target);
+        if (!result || !old || !winner || old.balance < result.amount) fail("ILLEGAL_ACTION");
+        old.balance -= result.amount;
+        const previous = winner.balance;
+        winner.balance += result.amount;
+        result.winner = winner.id;
+        result.previous = previous;
+        result.balance = winner.balance;
+        s.proposal = winner.id;
+      }
+      break;
+    case "pause":
+      host();
+      if (s.status !== "ACTIVE") fail("ILLEGAL_ACTION");
+      s.paused = true;
+      break;
+    case "resume":
+      host();
+      if (s.status !== "ACTIVE" || !s.paused) fail("ILLEGAL_ACTION");
+      s.paused = false;
+      s.deadline = now + s.settings.turnTimerSeconds * 1000;
+      if (s.sideshow) s.sideshow.deadline = now + (s.sideshow.status === "PENDING" ? 30000 : 120000);
+      break;
+    case "undo":
+      host();
+      if (s.status !== "ACTIVE" || !s.undo) fail("ILLEGAL_ACTION");
+      {
+        const events = s.events;
+        const sequence = s.sequence;
+        const turnNumber = s.turnNumber;
+        const restored = s.undo;
+        Object.assign(s, restored);
+        s.events = events;
+        s.sequence = sequence;
+        s.turnNumber = turnNumber + 1;
+        s.undo = null;
+        s.deadline = now + s.settings.turnTimerSeconds * 1000;
+      }
+      break;
+    case "kick":
+      host();
+      if (a.target === actor) fail("ILLEGAL_ACTION");
+      {
+        const q = s.players.find((q) => q.id === a.target);
+        if (!q) fail("ILLEGAL_ACTION");
+        if (["ACTIVE", "REVIEW"].includes(s.status) && q.status === "ACTIVE") fold(s, q, now);
+        q.removed = true;
+      }
+      break;
+    case "leave":
+      if (["ACTIVE", "REVIEW"].includes(s.status) && p.status === "ACTIVE") fold(s, p, now);
+      p.removed = true;
+      if (actor === s.host)
+        s.host =
+          s.players.filter((q) => !q.removed).sort((a, b) => a.joined - b.joined)[0]?.id ?? "";
+      break;
+    case "close":
+      host();
+      if (s.status === "ACTIVE" || s.status === "REVIEW") fail("ILLEGAL_ACTION");
+      s.status = "CLOSED";
+      break;
+    case "lobby":
+      host();
+      if (s.status !== "COMPLETED") fail("ILLEGAL_ACTION");
+      s.status = "LOBBY";
+      for (const q of s.players) q.ready = false;
+      break;
+    case "rejoin":
+      host();
+      if (s.status !== "LOBBY") fail("ILLEGAL_ACTION");
+      {
+        const q = s.players.find((q) => q.id === a.target);
+        if (!q || q.balance < s.settings.boot || q.removed) fail("INSUFFICIENT_BALANCE");
+        q.status = "ACTIVE";
+      }
+      break;
+    default:
+      fail("ILLEGAL_ACTION");
+  }
+  if (!["settings"].includes(a.type) && chips(s) !== before) fail("CHIP_CONSERVATION");
+  if (
+    s.players.some((p) => !Number.isSafeInteger(p.balance) || p.balance < 0) ||
+    !Number.isSafeInteger(s.pot)
+  )
+    fail("CHIP_CONSERVATION");
+  s.events.push({
+    id: a.actionId,
+    at: now,
+    actor,
+    type: a.type,
+    amount: a.amount ?? 0,
+    round: s.round,
+    turn: s.turnNumber,
+  });
+  s.sequence++;
+  validateState(s);
+  return s;
+}
+
+/** Trusted clock transition; not a client action. Caller must persist it through the same locked RPC. */
+export function expireRound(input: State, now: number, actionId?: string): State {
+  validateState(input);
+  if (!isMoney(now)) fail("VALIDATION_ERROR");
+  if (input.status !== "ACTIVE" || input.paused) return input;
+  const side = input.sideshow;
+  const turn = input.players.find(p => p.id === input.turn);
+  const sideExpired = side && now >= side.deadline;
+  const turnExpired = !side && input.settings.autoPackDisconnected && turn &&
+    now >= input.deadline && now - turn.lastSeen > 15000;
+  if (!sideExpired && !turnExpired) return input;
+  const s = structuredClone(input);
+  const id = actionId ?? `timeout:${s.round}:${s.turnNumber}:${side ? `${side.status}:${side.deadline}` : s.deadline}`;
+  if (s.events.some(e => e.id === id)) return input;
+  if (sideExpired && side) {
+    s.sideshow = null;
+    s.sideshowUsedThisTurn = true;
+    if (side.status === "ACCEPTED") nextTurn(s, side.requester, now);
+    else s.deadline = now + s.settings.turnTimerSeconds * 1000;
+  } else {
+    const player = s.players.find(p => p.id === s.turn && p.status === "ACTIVE" && !p.removed);
+    if (!player) fail("STALE_TIMEOUT");
+    fold(s, player, now);
+  }
+  s.undo = null;
+  s.events.push({ id, at: now, actor: SYSTEM_ACTOR, type: side ? "sideshow-timeout" : "timeout-pack", amount: 0, round: s.round, turn: input.turnNumber });
+  s.sequence++;
+  validateState(s);
+  return s;
+}
