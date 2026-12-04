@@ -45,6 +45,8 @@ export interface RoundState {
   turnNumber: number;
   sideshow: PendingSideshow | null;
   sideshowUsedThisTurn: boolean;
+  sideshowDeclined?: string[];
+  sideshowRequestsCount?: number;
   showRequestedBy: string | null;
   proposal: WinnerProposal | null;
   settlement: SettlementRecord | null;

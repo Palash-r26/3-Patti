@@ -37,6 +37,7 @@ import { splitPot } from "@/game/money";
 import { CHAAL_PRESETS } from "@/game/betting";
 import {
   defaults,
+  MAX_SIDESHOW_FURTHER_REQUESTS,
   settingsSchema,
   rupees,
   type Action,
@@ -59,7 +60,7 @@ const DEFAULT_NAMES = [
   "Player 8",
 ];
 
-type OfflineModal = "bet" | "pack" | "tie" | "player" | "reset" | null;
+type OfflineModal = "bet" | "sideshow" | "pack" | "tie" | "player" | "reset" | null;
 
 function createOfflineTable(arenaName: string, playerNames: string[], settings: Settings): State {
   const now = Date.now();
@@ -172,7 +173,21 @@ export function OfflineTable() {
       );
       persist(next);
       playTableCue(type === "bet" ? 440 : 640);
+      if (type === "respond" && !extra.accept && next.sideshowRechoose) {
+        const declined = new Set(next.sideshowDeclined ?? []);
+        const firstEligible = active(next).find((q) => q.id !== next.turn && !declined.has(q.id));
+        setSelectedId(firstEligible?.id ?? "");
+        setModal("sideshow");
+        const decliner = next.players.find((p) => p.id === actor)?.name ?? "Player";
+        toast(`${decliner} rejected sideshow — select another player.`);
+        return;
+      }
       setModal(null);
+      if (type === "respond" && !extra.accept && next.sideshow?.status === "PENDING") {
+        const decliner = next.players.find((p) => p.id === actor)?.name ?? "Player";
+        const fwd = next.players.find((p) => p.id === next.sideshow?.target)?.name ?? "Player";
+        toast(`${decliner} rejected — auto-forwarded to ${fwd}`);
+      }
       if (type === "tie" || (type === "confirm" && next.status === "COMPLETED")) {
         const res = next.results.at(-1);
         const ids = res?.winners?.length ? res.winners : res ? [res.winner] : [];
@@ -214,7 +229,13 @@ export function OfflineTable() {
   };
 
   const openModal = (m: OfflineModal, focusPlayerId = "") => {
-    setSelectedId(focusPlayerId);
+    if (m === "sideshow" && table) {
+      const declined = new Set(table.sideshowDeclined ?? []);
+      const firstEligible = active(table).find((p) => p.id !== table.turn && !declined.has(p.id));
+      setSelectedId(firstEligible?.id ?? "");
+    } else {
+      setSelectedId(focusPlayerId);
+    }
     setTiedTargets(m === "tie" && table ? active(table).map((p) => p.id) : []);
     setIncludeBase(true);
     setSelectedRaises([]);
@@ -768,7 +789,7 @@ export function OfflineTable() {
                       variant="arena"
                       data-tone="blue"
                       disabled={!canSideshow(table, turnPlayer.id)}
-                      onClick={() => dispatch("sideshow", turnPlayer.id)}
+                      onClick={() => openModal("sideshow")}
                     >
                       <Users />
                       SIDESHOW
@@ -806,23 +827,53 @@ export function OfflineTable() {
               ? selectedPlayer.name
               : modal === "bet" && turnPlayer
                 ? `CHAAL · ${turnPlayer.name.toUpperCase()}`
-                : modal === "pack" && turnPlayer
-                  ? `PACK ${turnPlayer.name.toUpperCase()}?`
-                  : modal === "tie"
-                    ? "DECLARE TIE & SPLIT POT"
-                    : "START A NEW OFFLINE TABLE?"}
+                : modal === "sideshow"
+                  ? "REQUEST SIDESHOW"
+                  : modal === "pack" && turnPlayer
+                    ? `PACK ${turnPlayer.name.toUpperCase()}?`
+                    : modal === "tie"
+                      ? "DECLARE TIE & SPLIT POT"
+                      : "START A NEW OFFLINE TABLE?"}
           </DialogTitle>
           <DialogDescription>
             {modal === "player" && selectedPlayer
               ? `Balance: ${rupees(selectedPlayer.balance)} · In pot: ${rupees(selectedPlayer.contribution)}`
               : modal === "bet" && turnPlayer
                 ? `Balance: ${rupees(turnPlayer.balance)} · Stake: ${rupees(table.stake)} · ${turnPlayer.seen ? "SEEN" : "BLIND"}.`
-                : modal === "pack" && turnPlayer
-                  ? `${turnPlayer.name}'s hand folds and chips already placed remain in the pot.`
-                  : modal === "tie"
-                    ? `Split ${rupees(table.pot)} equally among the tied players.`
-                    : "This clears the current offline session and returns to player setup."}
+                : modal === "sideshow" && turnPlayer
+                  ? (table.sideshowDeclined?.length ?? 0) > 0
+                    ? `Previous request rejected. Pick another player for ${turnPlayer.name} (${Math.max(0, MAX_SIDESHOW_FURTHER_REQUESTS - Math.max(0, (table.sideshowRequestsCount ?? 1) - 1))} further requests left).`
+                    : `Choose who ${turnPlayer.name} wants to compare physical cards with.`
+                  : modal === "pack" && turnPlayer
+                    ? `${turnPlayer.name}'s hand folds and chips already placed remain in the pot.`
+                    : modal === "tie"
+                      ? `Split ${rupees(table.pot)} equally among the tied players.`
+                      : "This clears the current offline session and returns to player setup."}
           </DialogDescription>
+
+          {modal === "sideshow" && turnPlayer && (
+            <label>
+              Send sideshow request to
+              <select
+                aria-label="Sideshow target player"
+                value={selectedId}
+                onChange={(e) => setSelectedId(e.target.value)}
+              >
+                <option value="">Choose a player</option>
+                {activePlayers
+                  .filter((p) => p.id !== turnPlayer.id)
+                  .map((p) => {
+                    const rejected = (table.sideshowDeclined ?? []).includes(p.id);
+                    return (
+                      <option value={p.id} key={p.id} disabled={rejected}>
+                        {p.name}
+                        {rejected ? " (Rejected)" : p.seen ? " (Seen)" : " (Blind)"}
+                      </option>
+                    );
+                  })}
+              </select>
+            </label>
+          )}
 
           {modal === "bet" && turnPlayer && (
             <div className="chaal-picker">
@@ -977,11 +1028,15 @@ export function OfflineTable() {
               <Button
                 className="flex-1"
                 disabled={
-                  (modal === "bet" && !chaalValid) || (modal === "tie" && tiedTargets.length < 2)
+                  (modal === "bet" && !chaalValid) ||
+                  (modal === "sideshow" && !selectedId) ||
+                  (modal === "tie" && tiedTargets.length < 2)
                 }
                 onClick={() => {
                   if (modal === "bet" && turnPlayer)
                     dispatch("bet", turnPlayer.id, { amount: totalChaal });
+                  else if (modal === "sideshow" && turnPlayer)
+                    dispatch("sideshow", turnPlayer.id, { target: selectedId });
                   else if (modal === "pack" && turnPlayer) dispatch("pack", turnPlayer.id);
                   else if (modal === "tie") dispatch("tie", table.host, { targets: tiedTargets });
                   else if (modal === "reset") {
@@ -992,9 +1047,11 @@ export function OfflineTable() {
               >
                 {modal === "bet"
                   ? `Place Chaal ${rupees(totalChaal)}`
-                  : modal === "tie"
-                    ? `Split ${rupees(table.pot)} · Tie`
-                    : "Confirm"}{" "}
+                  : modal === "sideshow"
+                    ? "Send Sideshow Request"
+                    : modal === "tie"
+                      ? `Split ${rupees(table.pot)} · Tie`
+                      : "Confirm"}{" "}
                 <Check />
               </Button>
             </div>

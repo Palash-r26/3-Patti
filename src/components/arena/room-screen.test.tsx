@@ -511,6 +511,42 @@ describe("RoomScreen lobby/game redirects", () => {
     expect(document.body.textContent).toContain("MANDATORY BASE BOOT");
     expect(document.body.textContent).toContain("PLACE BOOT · ₹10");
 
+    // In >3 player round after decline, SIDESHOW modal opens and disables rejected player
+    const rechooseState = {
+      ...makeState("ACTIVE"),
+      turn: "p1",
+      sideshowRechoose: true,
+      sideshowDeclined: ["p2"],
+      sideshowRequestsCount: 1,
+      players: [
+        { ...state.players[0]!, seen: true },
+        { ...state.players[1]!, seen: false },
+        { ...state.players[2]!, status: "ACTIVE" as const, seen: false },
+        { ...state.players[2]!, id: "p4", name: "Neha", status: "ACTIVE" as const, seen: true },
+      ],
+    };
+    useRoomMock.mockReturnValue({
+      state: rechooseState,
+      playerId: "p1",
+      error: "",
+      pending: false,
+      connected: true,
+      clockOffset: 0,
+      send: vi.fn(),
+    });
+    act(() => {
+      root.render(<RoomScreen code="ABCDEF" view="game" />);
+    });
+    expect(document.body.textContent).toContain("REQUEST SIDESHOW");
+    expect(document.body.textContent).toContain("5 further requests left");
+    const select = document.body.querySelector(
+      'select[aria-label="Sideshow target player"]',
+    ) as HTMLSelectElement | null;
+    expect(select).toBeTruthy();
+    const rejectedOpt = Array.from(select!.options).find((o) => o.value === "p2");
+    expect(rejectedOpt?.disabled).toBe(true);
+    expect(rejectedOpt?.textContent).toContain("Rejected");
+
     // Loading state renders 3 center cards with revolving dashed ring
     useRoomMock.mockReturnValue({
       state: null,

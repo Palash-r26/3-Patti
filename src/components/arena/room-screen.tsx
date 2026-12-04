@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, type CSSProperties } from "react";
+import { useState, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -34,7 +34,14 @@ import { useRoom, useRoomHistory } from "@/game/use-room";
 import { getLegalBets, isLegalBet, active, canSideshow, showCheck } from "@/game/engine";
 import { splitPot } from "@/game/money";
 import { CHAAL_PRESETS } from "@/game/betting";
-import { getRoomRedirect, rupees, type Action, type Event, type State } from "@/game/shared";
+import {
+  getRoomRedirect,
+  MAX_SIDESHOW_FURTHER_REQUESTS,
+  rupees,
+  type Action,
+  type Event,
+  type State,
+} from "@/game/shared";
 import { SYSTEM_ACTOR } from "@/game/types";
 import { Shell, Avatar, ArenaLoader } from "./shell";
 import { SettingsFields } from "./entry-form";
@@ -43,6 +50,7 @@ import tableUrl from "@/assets/image.jpg";
 
 type Modal =
   | "bet"
+  | "sideshow"
   | "pack"
   | "settings"
   | "winner"
@@ -59,6 +67,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
   const [sound, setSound] = useState(false);
   const [modal, setModal] = useState<Modal>(null);
   const [target, setTarget] = useState("");
+  const dismissedSideshowRef = useRef("");
   const [tiedTargets, setTiedTargets] = useState<string[]>([]);
   const [includeBase, setIncludeBase] = useState(true);
   const [selectedRaises, setSelectedRaises] = useState<number[]>([]);
@@ -78,10 +87,37 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
     if (redirectPath) window.location.replace(redirectPath);
   }, [status, view, code]);
   useEffect(() => {
-    if (status && status !== "ACTIVE" && (modal === "bet" || modal === "pack")) {
+    if (
+      status &&
+      status !== "ACTIVE" &&
+      (modal === "bet" || modal === "pack" || modal === "sideshow")
+    ) {
       setModal(null);
     }
   }, [status, modal]);
+  const sideshowRechooseKey = s ? `${s.round}:${s.turnNumber}:${s.sideshowRequestsCount ?? 0}` : "";
+  const shouldPromptNextSideshow = Boolean(
+    s &&
+    s.status === "ACTIVE" &&
+    !s.paused &&
+    !s.sideshow &&
+    s.turn === playerId &&
+    s.sideshowRechoose &&
+    canSideshow(s, playerId),
+  );
+  useEffect(() => {
+    if (
+      shouldPromptNextSideshow &&
+      modal === null &&
+      dismissedSideshowRef.current !== sideshowRechooseKey &&
+      s
+    ) {
+      const declined = new Set(s.sideshowDeclined ?? []);
+      const firstEligible = active(s).find((p) => p.id !== playerId && !declined.has(p.id));
+      setTarget(firstEligible?.id ?? "");
+      setModal("sideshow");
+    }
+  }, [shouldPromptNextSideshow, modal, sideshowRechooseKey, s, playerId]);
   const visible = useMemo(() => (s ? s.players.filter((p) => !p.removed) : []), [s]);
   const legal = useMemo(() => (s ? getLegalBets(s, playerId) : []), [s, playerId]);
   const choosePlayers = useMemo(() => (s ? active(s) : []), [s]);
@@ -161,7 +197,13 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
     }
   };
   const open = (m: Modal) => {
-    setTarget("");
+    if (m === "sideshow" && s) {
+      const declined = new Set(s.sideshowDeclined ?? []);
+      const firstEligible = active(s).find((p) => p.id !== playerId && !declined.has(p.id));
+      setTarget(firstEligible?.id ?? "");
+    } else {
+      setTarget("");
+    }
     setTiedTargets(m === "tie" && s ? active(s).map((p) => p.id) : []);
     setIncludeBase(true);
     setSelectedRaises([]);
@@ -940,9 +982,9 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                 <Button
                   variant="arena"
                   data-tone="blue"
-                  title="Compare with the previous seen player"
+                  title="Choose a player to request a sideshow comparison"
                   disabled={pending || !connected || !canSideshow(s, playerId)}
-                  onClick={() => send("sideshow")}
+                  onClick={() => open("sideshow")}
                 >
                   <Users />
                   SIDESHOW
@@ -999,7 +1041,12 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
       <Dialog
         open={modal !== null}
         onOpenChange={(v) => {
-          if (!v) setModal(null);
+          if (!v) {
+            if (modal === "sideshow" && s?.sideshowRechoose) {
+              dismissedSideshowRef.current = sideshowRechooseKey;
+            }
+            setModal(null);
+          }
         }}
       >
         <DialogContent className="glass-dialog max-h-[85vh] overflow-y-auto">
@@ -1010,21 +1057,23 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                 : selectedPlayer.name
               : modal === "bet"
                 ? "SELECT YOUR CHAAL"
-                : modal === "pack"
-                  ? "PACK YOUR HAND?"
-                  : modal === "settings"
-                    ? "HOUSE RULES"
-                    : modal === "winner"
-                      ? "ANNOUNCE THE WINNER"
-                      : modal === "tie"
-                        ? "DECLARE TIE & SPLIT POT"
-                        : modal === "correct"
-                          ? "CORRECT THE WINNER"
-                          : modal === "kick"
-                            ? "REMOVE PLAYER?"
-                            : modal === "close"
-                              ? "CLOSE THIS ARENA?"
-                              : "LEAVE THE ARENA?"}
+                : modal === "sideshow"
+                  ? "REQUEST SIDESHOW"
+                  : modal === "pack"
+                    ? "PACK YOUR HAND?"
+                    : modal === "settings"
+                      ? "HOUSE RULES"
+                      : modal === "winner"
+                        ? "ANNOUNCE THE WINNER"
+                        : modal === "tie"
+                          ? "DECLARE TIE & SPLIT POT"
+                          : modal === "correct"
+                            ? "CORRECT THE WINNER"
+                            : modal === "kick"
+                              ? "REMOVE PLAYER?"
+                              : modal === "close"
+                                ? "CLOSE THIS ARENA?"
+                                : "LEAVE THE ARENA?"}
           </DialogTitle>
           <DialogDescription>
             {modal === "player" && selectedPlayer
@@ -1033,15 +1082,19 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                 }`
               : modal === "bet"
                 ? `Balance: ${rupees(me?.balance ?? 0)} · Current stake: ${rupees(s.stake)} · Playing ${me?.seen ? "SEEN" : "BLIND"}.`
-                : modal === "pack"
-                  ? "Your status changes to PACK and contributions stay in the pot."
-                  : modal === "tie"
-                    ? `Split ${rupees(s.pot)} equally among the tied players below.`
-                    : modal === "winner" || modal === "correct"
-                      ? `The full pot ${rupees(modal === "correct" ? (result?.amount ?? 0) : s.pot)} goes to the selected player and everyone will be notified.`
-                      : modal === "settings"
-                        ? "Settings lock when the game starts."
-                        : "This action updates the room for everyone."}
+                : modal === "sideshow"
+                  ? (s.sideshowDeclined?.length ?? 0) > 0
+                    ? `Previous sideshow declined. Pick another player (${Math.max(0, MAX_SIDESHOW_FURTHER_REQUESTS - Math.max(0, (s.sideshowRequestsCount ?? 1) - 1))} further requests left).`
+                    : "Choose any active player to request a sideshow comparison."
+                  : modal === "pack"
+                    ? "Your status changes to PACK and contributions stay in the pot."
+                    : modal === "tie"
+                      ? `Split ${rupees(s.pot)} equally among the tied players below.`
+                      : modal === "winner" || modal === "correct"
+                        ? `The full pot ${rupees(modal === "correct" ? (result?.amount ?? 0) : s.pot)} goes to the selected player and everyone will be notified.`
+                        : modal === "settings"
+                          ? "Settings lock when the game starts."
+                          : "This action updates the room for everyone."}
           </DialogDescription>
           {modal === "player" && selectedPlayer && (
             <div className="player-detail-sheet">
@@ -1204,6 +1257,29 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
               </div>
             </div>
           )}
+          {modal === "sideshow" && (
+            <label>
+              Send sideshow request to
+              <select
+                aria-label="Sideshow target player"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              >
+                <option value="">Choose a player</option>
+                {choosePlayers
+                  .filter((p) => p.id !== playerId)
+                  .map((p) => {
+                    const rejected = (s.sideshowDeclined ?? []).includes(p.id);
+                    return (
+                      <option value={p.id} key={p.id} disabled={rejected}>
+                        {p.name}
+                        {rejected ? " (Rejected)" : p.seen ? " (Seen)" : " (Blind)"}
+                      </option>
+                    );
+                  })}
+              </select>
+            </label>
+          )}
           {(modal === "winner" || modal === "correct") && (
             <label>
               Winning player
@@ -1272,7 +1348,16 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
             </div>
           ) : (
             <div className="flex gap-3 mt-3">
-              <Button variant="outline" onClick={() => setModal(null)} disabled={pending}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (modal === "sideshow" && s?.sideshowRechoose) {
+                    dismissedSideshowRef.current = sideshowRechooseKey;
+                  }
+                  setModal(null);
+                }}
+                disabled={pending}
+              >
                 Cancel
               </Button>
               <Button
@@ -1281,11 +1366,13 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                   pending ||
                   !connected ||
                   (modal === "bet" && !chaalValid) ||
+                  (modal === "sideshow" && !target) ||
                   (modal === "tie" && tiedTargets.length < 2) ||
                   ((modal === "winner" || modal === "correct") && !target)
                 }
                 onClick={() => {
                   if (modal === "bet") void perform("bet", { amount: totalChaal });
+                  else if (modal === "sideshow") void perform("sideshow", { target });
                   else if (modal === "pack") void perform("pack");
                   else if (modal === "settings" && draft)
                     void perform("settings", { settings: draft });
@@ -1301,11 +1388,13 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                   ? "Confirming…"
                   : modal === "winner"
                     ? "Announce & Confirm Winner"
-                    : modal === "tie"
-                      ? `Split ${rupees(s.pot)} · Tie`
-                      : modal === "bet"
-                        ? `Place Chaal ${rupees(totalChaal)}`
-                        : "Confirm"}{" "}
+                    : modal === "sideshow"
+                      ? "Send Sideshow Request"
+                      : modal === "tie"
+                        ? `Split ${rupees(s.pot)} · Tie`
+                        : modal === "bet"
+                          ? `Place Chaal ${rupees(totalChaal)}`
+                          : "Confirm"}{" "}
                 <Check />
               </Button>
             </div>

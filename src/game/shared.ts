@@ -55,6 +55,8 @@ export type RoundResult = {
   balance: number;
   duration: number;
 };
+export const MAX_SIDESHOW_FURTHER_REQUESTS = 5;
+
 export type State = {
   code: string;
   name: string;
@@ -71,6 +73,9 @@ export type State = {
   started: number;
   paused: boolean;
   sideshowUsedThisTurn?: boolean;
+  sideshowDeclined?: string[];
+  sideshowRequestsCount?: number;
+  sideshowRechoose?: boolean;
   proposal: string | null;
   showRequester: string | null;
   sideshow: {

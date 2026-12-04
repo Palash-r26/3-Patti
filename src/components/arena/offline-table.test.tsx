@@ -66,6 +66,17 @@ describe("OfflineTable center-table mode", () => {
     });
     expect(container.textContent).toContain("SEEN");
 
+    const sideshowBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("SIDESHOW"),
+    );
+    expect(sideshowBtn).toBeTruthy();
+    expect((sideshowBtn as HTMLButtonElement).disabled).toBe(false);
+    act(() => {
+      sideshowBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("REQUEST SIDESHOW");
+    expect(document.body.querySelector('select[aria-label="Sideshow target player"]')).toBeTruthy();
+
     act(() => {
       root.unmount();
     });

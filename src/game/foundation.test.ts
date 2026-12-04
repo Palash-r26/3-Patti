@@ -213,12 +213,17 @@ describe("sideshow prerequisites", () => {
     s.sideshowUsedThisTurn = true;
     expect(checkSideshowRequest(s, "a").ok).toBe(false);
   });
-  it("does not skip a blind neighbour to find a seen player", () => {
+  it("allows targeting any active player (including blind) from first chaal and blocks declined players", () => {
     const s = round();
     const p = s.players[2];
     if (!p) throw new Error("fixture");
     p.status = "BLIND";
-    expect(checkSideshowRequest(s, "a").ok).toBe(false);
+    expect(checkSideshowRequest(s, "a", "b")).toEqual({ ok: true, value: { targetId: "b" } });
+    s.sideshowDeclined = ["b"];
+    expect(checkSideshowRequest(s, "a", "b").ok).toBe(false);
+    expect(checkSideshowRequest(s, "a", "c")).toEqual({ ok: true, value: { targetId: "c" } });
+    s.sideshowRequestsCount = 6;
+    expect(checkSideshowRequest(s, "a", "c").ok).toBe(false);
   });
   it("blocks sideshows while paused", () => {
     const s = round();

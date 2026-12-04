@@ -101,7 +101,11 @@ function notifyStateChanges(
         toast.success(`${playerName(ev.actor)} called SHOW!`, { id: "show-alert" });
         vibrateIfAllowed([60]);
       } else if (ev.type === "sideshow") {
-        toast(`${playerName(ev.actor)} requested a sideshow`, { id: "sideshow-alert" });
+        const targetPlayerId = state.sideshow?.target;
+        const targetLabel = targetPlayerId ? playerName(targetPlayerId) : "another player";
+        toast(`${playerName(ev.actor)} requested a sideshow with ${targetLabel}`, {
+          id: "sideshow-alert",
+        });
         if (state.sideshow?.target === playerId) {
           notifyTabIfHidden(
             "Sideshow Request",
@@ -109,6 +113,17 @@ function notifyStateChanges(
             "arena-sideshow",
           );
         }
+      } else if (ev.type === "respond" && state.sideshowRechoose && state.turn === playerId) {
+        toast(`${playerName(ev.actor)} declined — select another player for sideshow`, {
+          id: "sideshow-alert",
+        });
+      } else if (ev.type === "respond" && state.sideshow?.status === "PENDING") {
+        toast(
+          `${playerName(ev.actor)} declined — auto-forwarded to ${playerName(state.sideshow.target)}`,
+          {
+            id: "sideshow-alert",
+          },
+        );
       } else if (ev.type === "start" || ev.type === "next") {
         toast.success(`Round ${state.round} opened · Place Boot ${rupees(state.settings.boot)}`, {
           id: "round-alert",

@@ -196,18 +196,39 @@ describe("Teen Patti engine", () => {
     expect(t.results).toHaveLength(1);
     expect(t.events.at(-1)?.type).toBe("undo");
   });
-  it("sideshow requires previous seen player; decline continues turn", () => {
-    let s = start();
-    expect(() => act(s, "p0", "sideshow")).toThrow("ILLEGAL_ACTION");
-    s = act(s, "p0", "seen");
-    s = act(s, "p3", "seen");
-    s = act(s, "p0", "sideshow");
-    expect(s.sideshow?.target).toBe("p3");
-    s = act(s, "p3", "respond", { accept: false });
-    expect(s.sideshow).toBe(null);
-    expect(s.turn).toBe("p0");
-    expect(canSideshow(s, "p0")).toBe(false);
-    expect(() => act(s, "p0", "sideshow")).toThrow("ILLEGAL_ACTION");
+  it("opens sideshow from 1st chaal, auto-forwards rejection with 3 players, and supports up to 5 further requests with >3 players", () => {
+    let s3 = start(3);
+    expect(() => act(s3, "p0", "sideshow", { target: "p1" })).toThrow("ILLEGAL_ACTION");
+    s3 = act(s3, "p0", "seen");
+    expect(canSideshow(s3, "p0")).toBe(true);
+    s3 = act(s3, "p0", "sideshow", { target: "p1" });
+    expect(s3.sideshow?.target).toBe("p1");
+    // In a 3-player group, rejection auto-forwards to the remaining 3rd player
+    s3 = act(s3, "p1", "respond", { accept: false });
+    expect(s3.sideshow?.status).toBe("PENDING");
+    expect(s3.sideshow?.target).toBe("p2");
+    s3 = act(s3, "p2", "respond", { accept: false });
+    expect(s3.sideshow).toBe(null);
+    expect(canSideshow(s3, "p0")).toBe(false);
+
+    // With >3 active players, rejection prompts requester again and disables declined players (up to 5 further requests)
+    let s7 = start(7);
+    s7 = act(s7, "p0", "seen");
+    s7 = act(s7, "p0", "sideshow", { target: "p1" });
+    s7 = act(s7, "p1", "respond", { accept: false });
+    expect(s7.sideshow).toBeNull();
+    expect(s7.sideshowRechoose).toBe(true);
+    expect(s7.sideshowDeclined).toEqual(["p1"]);
+    expect(() => act(s7, "p0", "sideshow", { target: "p1" })).toThrow("ILLEGAL_ACTION");
+
+    for (const nextTarget of ["p2", "p3", "p4", "p5", "p6"] as const) {
+      s7 = act(s7, "p0", "sideshow", { target: nextTarget });
+      expect(s7.sideshow?.target).toBe(nextTarget);
+      s7 = act(s7, nextTarget, "respond", { accept: false });
+    }
+    expect(s7.sideshowRequestsCount).toBe(6);
+    expect(s7.sideshowUsedThisTurn).toBe(true);
+    expect(canSideshow(s7, "p0")).toBe(false);
   });
   it("accepted sideshow tie folds requester by default", () => {
     let s = start();

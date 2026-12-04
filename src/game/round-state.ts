@@ -38,7 +38,11 @@ export function roundState(s: State): RoundState {
       : null,
     sideshowUsedThisTurn:
       s.sideshowUsedThisTurn ??
-      s.events.some((e) => e.round === s.round && e.turn === s.turnNumber && e.type === "sideshow"),
+      s.events.some(
+        (e) => e.round === s.round && e.turn === s.turnNumber && e.type === "sideshow-finish",
+      ),
+    sideshowDeclined: s.sideshowDeclined ?? [],
+    sideshowRequestsCount: s.sideshowRequestsCount ?? 0,
     showRequestedBy: s.showRequester,
     proposal: s.proposal ? { proposedBy: proposer ?? SYSTEM_ACTOR, winnerIds: [s.proposal] } : null,
     settlement: result

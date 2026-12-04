@@ -1,6 +1,7 @@
 import {
   defaults,
   settingsSchema,
+  MAX_SIDESHOW_FURTHER_REQUESTS,
   type State,
   type Player,
   type Action,
@@ -47,6 +48,9 @@ export function newRoom(
     started: 0,
     paused: false,
     sideshowUsedThisTurn: false,
+    sideshowDeclined: [],
+    sideshowRequestsCount: 0,
+    sideshowRechoose: false,
     proposal: null,
     showRequester: null,
     sideshow: null,
@@ -68,7 +72,8 @@ export function previousActive(s: State, id: string) {
   const previous = neighbourActive(roundState(s), id, -1);
   return s.players.find((p) => p.id === previous?.id);
 }
-export const canSideshow = (s: State, id: string) => checkSideshowRequest(roundState(s), id).ok;
+export const canSideshow = (s: State, id: string, targetId?: string) =>
+  checkSideshowRequest(roundState(s), id, targetId).ok;
 export const showCheck = (s: State, id: string) => checkShow(roundState(s), id);
 function fail(code: string): never {
   throw new Error(code);
@@ -101,6 +106,9 @@ function nextTurn(s: State, id: string, now: number) {
   }
   s.turnNumber++;
   s.sideshowUsedThisTurn = false;
+  s.sideshowDeclined = [];
+  s.sideshowRequestsCount = 0;
+  s.sideshowRechoose = false;
   s.deadline = now + s.settings.turnTimerSeconds * 1000;
 }
 function settleWinner(s: State, winner: Player, now: number) {
@@ -185,6 +193,9 @@ function bootRound(s: State, now: number, pick: string | undefined) {
   s.showRequester = null;
   s.sideshow = null;
   s.sideshowUsedThisTurn = false;
+  s.sideshowDeclined = [];
+  s.sideshowRequestsCount = 0;
+  s.sideshowRechoose = false;
   s.paused = false;
   s.started = now;
   s.turnNumber = 1;
@@ -295,9 +306,10 @@ export function applyAction(
     case "sideshow":
       onTurn();
       {
-        const check = checkSideshowRequest(roundState(s), actor);
+        const check = checkSideshowRequest(roundState(s), actor, a.target);
         if (!check.ok) fail(check.code);
-        s.sideshowUsedThisTurn = true;
+        s.sideshowRechoose = false;
+        s.sideshowRequestsCount = (s.sideshowRequestsCount ?? 0) + 1;
         s.sideshow = {
           requester: actor,
           target: check.value.targetId,
@@ -316,11 +328,36 @@ export function applyAction(
       )
         fail("ILLEGAL_ACTION");
       if (a.accept) {
+        s.sideshowRechoose = false;
         s.sideshow.status = "ACCEPTED";
         s.sideshow.deadline = now + 120000;
       } else {
-        s.sideshow = null;
-        s.deadline = now + s.settings.turnTimerSeconds * 1000;
+        const req = s.sideshow.requester;
+        const declined = Array.from(new Set([...(s.sideshowDeclined ?? []), actor]));
+        s.sideshowDeclined = declined;
+        const contenders = active(s);
+        const eligible = contenders.filter((q) => q.id !== req && !declined.includes(q.id));
+        const used = s.sideshowRequestsCount ?? 1;
+        const maxTotal = 1 + MAX_SIDESHOW_FURTHER_REQUESTS;
+        if (contenders.length === 3 && eligible.length === 1 && used < maxTotal) {
+          s.sideshowRequestsCount = used + 1;
+          s.sideshowRechoose = false;
+          s.sideshow = {
+            requester: req,
+            target: eligible[0]!.id,
+            status: "PENDING",
+            deadline: now + 30000,
+          };
+        } else if (contenders.length > 3 && eligible.length >= 1 && used < maxTotal) {
+          s.sideshow = null;
+          s.sideshowRechoose = true;
+          s.deadline = now + s.settings.turnTimerSeconds * 1000;
+        } else {
+          s.sideshow = null;
+          s.sideshowRechoose = false;
+          s.sideshowUsedThisTurn = true;
+          s.deadline = now + s.settings.turnTimerSeconds * 1000;
+        }
       }
       break;
     case "sideshow-result":
