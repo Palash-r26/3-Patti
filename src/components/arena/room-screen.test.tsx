@@ -252,15 +252,15 @@ describe("RoomScreen lobby/game redirects", () => {
     });
     expect(document.body.querySelector('select[aria-label="Select chaal amount"]')).toBeNull();
     const pills = Array.from(document.body.querySelectorAll(".chaal-chip-pill"));
-    const raiseValues = pills
-      .filter((b) => !b.classList.contains("chaal-base-pill") && b.textContent !== "Other")
+    const directValues = pills
+      .filter((b) => b.textContent !== "Other")
       .map((b) => Number((b.textContent ?? "").replace(/[^0-9]/g, "")));
-    expect(raiseValues).toEqual([
+    expect(directValues).toEqual([
       10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 250, 300, 400, 500,
     ]);
     const otherPill = pills.find((b) => b.textContent === "Other") as HTMLButtonElement | undefined;
     expect(otherPill).toBeTruthy();
-    // Clicking Other opens a numeric-only box with exact total (not Base + Other) and blocks > balance
+    // Clicking Other opens a numeric-only box with exact total and blocks > balance
     act(() => {
       otherPill!.click();
     });
@@ -283,31 +283,29 @@ describe("RoomScreen lobby/game redirects", () => {
     act(() => {
       otherPill!.click();
     });
-    // Multi-select adding +₹200 on top of Base ₹10 yields combined Chaal ₹210
-    const chip200 = pills.find((b) => b.textContent?.includes("200")) as
+    // Clicking ₹200 chip selects direct ₹200 (never adding Base ₹10)
+    const chip200 = pills.find((b) => b.textContent?.trim() === "₹200") as
       HTMLButtonElement | undefined;
     expect(chip200).toBeTruthy();
     act(() => {
       chip200!.click();
     });
-    expect(document.body.textContent).toContain("Place Chaal ₹210");
+    expect(document.body.textContent).toContain("Place Chaal ₹200");
 
-    // When stake is high (e.g., 930 after a seen 930 chaal -> stake 465, or blind 930 up to 1000 cap),
-    // player sees Base + normal raise pills rather than only 930
+    // When stake is 290, player sees Match ₹290 + direct ₹300/₹400/₹500/₹580 without adding 290 on top
     const closeChaalBtn = Array.from(document.body.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Cancel",
     );
     act(() => {
       closeChaalBtn?.click();
     });
-    const highStakeState = {
+    const raisedState = {
       ...state,
-      stake: 465,
+      stake: 290,
       turn: "p1",
-      players: state.players.map((p) => (p.id === "p1" ? { ...p, seen: true } : p)),
     };
     useRoomMock.mockReturnValue({
-      state: highStakeState,
+      state: raisedState,
       playerId: "p1",
       error: "",
       pending: false,
@@ -322,16 +320,15 @@ describe("RoomScreen lobby/game redirects", () => {
     act(() => {
       highChaalBtn!.click();
     });
-    expect(document.body.textContent).toContain("Base ₹930");
-    const add50 = Array.from(document.body.querySelectorAll(".chaal-chip-pill")).find((b) =>
-      b.textContent?.includes("+₹50"),
+    expect(document.body.textContent).toContain("Match ₹290");
+    const chip300 = Array.from(document.body.querySelectorAll(".chaal-chip-pill")).find(
+      (b) => b.textContent?.trim() === "₹300",
     ) as HTMLButtonElement | undefined;
-    expect(add50).toBeTruthy();
-    expect(add50?.disabled).toBe(false);
+    expect(chip300).toBeTruthy();
     act(() => {
-      add50!.click();
+      chip300!.click();
     });
-    expect(document.body.textContent).toContain("Place Chaal ₹980");
+    expect(document.body.textContent).toContain("Place Chaal ₹300");
 
     // In REVIEW state, only host sees ANNOUNCE WINNER; non-host waits for host
     const reviewState = structuredClone(state);

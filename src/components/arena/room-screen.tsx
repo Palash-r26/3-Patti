@@ -33,7 +33,6 @@ import { toast } from "sonner";
 import { useRoom, useRoomHistory } from "@/game/use-room";
 import { getLegalBets, isLegalBet, active, canSideshow, showCheck } from "@/game/engine";
 import { splitPot } from "@/game/money";
-import { CHAAL_PRESETS } from "@/game/betting";
 import {
   getRoomRedirect,
   MAX_SIDESHOW_FURTHER_REQUESTS,
@@ -69,8 +68,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
   const [target, setTarget] = useState("");
   const dismissedSideshowRef = useRef("");
   const [tiedTargets, setTiedTargets] = useState<string[]>([]);
-  const [includeBase, setIncludeBase] = useState(true);
-  const [selectedRaises, setSelectedRaises] = useState<number[]>([]);
+  const [selectedChaal, setSelectedChaal] = useState<number>(0);
   const [showCustomChaal, setShowCustomChaal] = useState(false);
   const [customChaalInput, setCustomChaalInput] = useState("");
   const [now, setNow] = useState(0);
@@ -153,22 +151,14 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
   const hostName = s.players.find((p) => p.id === s.host)?.name ?? "Host";
   const selectedPlayer = modal === "player" ? visible.find((p) => p.id === target) : undefined;
   const baseBet = legal[0] ?? 0;
-  const raisesSum = selectedRaises.reduce((sum, n) => sum + n, 0);
   const customChaalValue =
     showCustomChaal && customChaalInput.length > 0 ? Number(customChaalInput) : 0;
-  const totalChaal = (includeBase ? baseBet : 0) + raisesSum + customChaalValue;
+  const totalChaal = showCustomChaal ? customChaalValue : selectedChaal;
   const exceedsBalance = totalChaal > (me?.balance ?? 0);
   const exceedsMaxStake = Boolean(
     me && (me.seen ? totalChaal / 2 : totalChaal) > s.settings.maxStake,
   );
   const chaalValid = isLegalBet(s, playerId, totalChaal);
-  const toggleRaisePreset = (value: number) => {
-    setShowCustomChaal(false);
-    setCustomChaalInput("");
-    setSelectedRaises((prev) =>
-      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
-    );
-  };
   const perform = async (
     type: Action["type"],
     extra: Partial<Pick<Action, "amount" | "target" | "targets" | "accept" | "settings">> = {},
@@ -205,8 +195,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
       setTarget("");
     }
     setTiedTargets(m === "tie" && s ? active(s).map((p) => p.id) : []);
-    setIncludeBase(true);
-    setSelectedRaises([]);
+    setSelectedChaal(legal[0] ?? 0);
     setShowCustomChaal(false);
     setCustomChaalInput("");
     setDraft(s.settings);
@@ -1137,33 +1126,21 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
           {modal === "bet" && (
             <div className="chaal-picker">
               <div className="chaal-chip-toggles" role="group" aria-label="Select chaal amount">
-                {baseBet > 0 && (
-                  <button
-                    type="button"
-                    aria-pressed={includeBase}
-                    className={`chaal-chip-pill chaal-base-pill ${includeBase ? "is-selected" : ""}`}
-                    onClick={() => {
-                      setShowCustomChaal(false);
-                      setCustomChaalInput("");
-                      setIncludeBase((v) => !v);
-                    }}
-                  >
-                    Base {rupees(baseBet)}
-                  </button>
-                )}
-                {CHAAL_PRESETS.map((n) => {
-                  const activeChip = selectedRaises.includes(n);
-                  const canAdd = activeChip || isLegalBet(s, playerId, totalChaal + n);
+                {legal.map((n, idx) => {
+                  const isActiveChip = !showCustomChaal && selectedChaal === n;
                   return (
                     <button
                       type="button"
                       key={n}
-                      aria-pressed={activeChip}
-                      disabled={!canAdd}
-                      className={`chaal-chip-pill ${activeChip ? "is-selected" : ""}`}
-                      onClick={() => toggleRaisePreset(n)}
+                      aria-pressed={isActiveChip}
+                      className={`chaal-chip-pill ${idx === 0 ? "chaal-base-pill" : ""} ${isActiveChip ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setShowCustomChaal(false);
+                        setCustomChaalInput("");
+                        setSelectedChaal(n);
+                      }}
                     >
-                      {includeBase ? `+${rupees(n)}` : rupees(n)}
+                      {idx === 0 ? `Match ${rupees(n)}` : rupees(n)}
                     </button>
                   );
                 })}
@@ -1175,10 +1152,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                     setShowCustomChaal((v) => {
                       if (v) {
                         setCustomChaalInput("");
-                        setIncludeBase(true);
-                      } else {
-                        setIncludeBase(false);
-                        setSelectedRaises([]);
+                        setSelectedChaal(baseBet);
                       }
                       return !v;
                     });
@@ -1196,7 +1170,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                       inputMode="numeric"
                       pattern="[0-9]*"
                       aria-label="Custom chaal amount"
-                      placeholder={`Enter amount (max ${rupees(me?.balance ?? 0)})`}
+                      placeholder={`Enter exact amount (min ${rupees(baseBet)})`}
                       value={customChaalInput}
                       onChange={(e) => {
                         setCustomChaalInput(e.target.value.replace(/[^0-9]/g, ""));
@@ -1212,29 +1186,15 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                     <strong className={chaalValid ? "text-gold" : "text-primary"}>
                       {rupees(totalChaal)}
                     </strong>
-                    {(selectedRaises.length > 0 || customChaalValue > 0) && (
-                      <small className="ml-2 text-muted-foreground">
-                        (
-                        {[
-                          ...(includeBase && baseBet > 0 ? [baseBet] : []),
-                          ...selectedRaises,
-                          ...(customChaalValue > 0 ? [customChaalValue] : []),
-                        ]
-                          .map((n) => rupees(n))
-                          .join(" + ")}
-                        )
-                      </small>
-                    )}
                   </span>
-                  {(selectedRaises.length > 0 || showCustomChaal || !includeBase) && (
+                  {(showCustomChaal || selectedChaal !== baseBet) && (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       className="h-7 px-2 text-xs"
                       onClick={() => {
-                        setIncludeBase(true);
-                        setSelectedRaises([]);
+                        setSelectedChaal(baseBet);
                         setShowCustomChaal(false);
                         setCustomChaalInput("");
                       }}
