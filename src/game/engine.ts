@@ -85,7 +85,7 @@ function validateState(s: State) {
   )
     fail("VALIDATION_ERROR");
   if (
-    ["ACTIVE", "REVIEW"].includes(s.status) &&
+    ["BOOTING", "ACTIVE", "REVIEW"].includes(s.status) &&
     s.players.reduce((total, p) => total + p.contribution, 0) !== s.pot
   )
     fail("CHIP_CONSERVATION");
@@ -155,6 +155,7 @@ function settleSplit(s: State, winners: Player[], now: number) {
 }
 
 function fold(s: State, p: Player, now: number) {
+  const wasBooting = s.status === "BOOTING";
   if (s.sideshow && [s.sideshow.requester, s.sideshow.target].includes(p.id)) {
     s.sideshow = null;
     s.deadline = now + s.settings.turnTimerSeconds * 1000;
@@ -166,13 +167,20 @@ function fold(s: State, p: Player, now: number) {
     const winner = active(s)[0];
     if (!winner) fail("ILLEGAL_ACTION");
     settleWinner(s, winner, now);
-  } else if (s.turn === p.id) nextTurn(s, p.id, now);
+  } else {
+    if (s.turn === p.id) nextTurn(s, p.id, now);
+    if (wasBooting && active(s).every((q) => q.bootPaid)) {
+      s.status = "ACTIVE";
+      s.started = now;
+      s.deadline = now + s.settings.turnTimerSeconds * 1000;
+    }
+  }
 }
 function bootRound(s: State, now: number, pick: string | undefined) {
   s.round++;
   s.pot = 0;
   s.stake = s.settings.boot;
-  s.status = "ACTIVE";
+  s.status = "BOOTING";
   s.proposal = null;
   s.showRequester = null;
   s.sideshow = null;
@@ -183,16 +191,12 @@ function bootRound(s: State, now: number, pick: string | undefined) {
   for (const p of s.players) {
     p.contribution = 0;
     p.seen = !s.settings.blindEnabled;
+    p.bootPaid = false;
     p.status = p.removed || p.balance < s.settings.boot ? "OUT" : "ACTIVE";
-    if (p.status === "ACTIVE") {
-      p.balance -= s.settings.boot;
-      p.contribution = s.settings.boot;
-      s.pot += s.settings.boot;
-    }
   }
   if (active(s).length < 2) fail("INSUFFICIENT_BALANCE");
   s.turn = active(s).find((p) => p.id === pick)?.id ?? active(s)[0]?.id ?? "";
-  s.deadline = now + s.settings.turnTimerSeconds * 1000;
+  s.deadline = 0;
 }
 export function applyAction(
   input: State,
@@ -244,6 +248,19 @@ export function applyAction(
       )
         fail("ILLEGAL_ACTION");
       bootRound(s, now, a.target);
+      break;
+    case "boot":
+      if (s.status !== "BOOTING" || p.status !== "ACTIVE" || p.bootPaid) fail("ILLEGAL_ACTION");
+      if (p.balance < s.settings.boot) fail("INSUFFICIENT_BALANCE");
+      p.balance -= s.settings.boot;
+      p.contribution += s.settings.boot;
+      s.pot += s.settings.boot;
+      p.bootPaid = true;
+      if (active(s).every((q) => q.bootPaid)) {
+        s.status = "ACTIVE";
+        s.started = now;
+        s.deadline = now + s.settings.turnTimerSeconds * 1000;
+      }
       break;
     case "next":
       host();
@@ -446,12 +463,14 @@ export function applyAction(
       {
         const q = s.players.find((q) => q.id === a.target);
         if (!q) fail("ILLEGAL_ACTION");
-        if (["ACTIVE", "REVIEW"].includes(s.status) && q.status === "ACTIVE") fold(s, q, now);
+        if (["BOOTING", "ACTIVE", "REVIEW"].includes(s.status) && q.status === "ACTIVE")
+          fold(s, q, now);
         q.removed = true;
       }
       break;
     case "leave":
-      if (["ACTIVE", "REVIEW"].includes(s.status) && p.status === "ACTIVE") fold(s, p, now);
+      if (["BOOTING", "ACTIVE", "REVIEW"].includes(s.status) && p.status === "ACTIVE")
+        fold(s, p, now);
       p.removed = true;
       if (actor === s.host)
         s.host =
@@ -459,7 +478,7 @@ export function applyAction(
       break;
     case "close":
       host();
-      if (s.status === "ACTIVE" || s.status === "REVIEW") fail("ILLEGAL_ACTION");
+      if (["BOOTING", "ACTIVE", "REVIEW"].includes(s.status)) fail("ILLEGAL_ACTION");
       s.status = "CLOSED";
       break;
     case "lobby":

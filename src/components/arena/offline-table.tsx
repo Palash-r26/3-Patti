@@ -10,6 +10,7 @@ import {
   Minus,
   ArrowRight,
   Eye,
+  EyeOff,
   Coins,
   Flag,
   Spade,
@@ -187,6 +188,28 @@ export function OfflineTable() {
       }
     } catch (e) {
       toast.error(friendly(e instanceof Error ? e.message : "Action could not be completed."));
+    }
+  };
+
+  const dispatchAllBoots = () => {
+    if (!table || table.status !== "BOOTING") return;
+    try {
+      let current = table;
+      for (const p of active(current)) {
+        if (!p.bootPaid) {
+          current = applyAction(
+            current,
+            p.id,
+            { type: "boot", actionId: crypto.randomUUID() },
+            Date.now(),
+          );
+        }
+      }
+      persist(current);
+      playTableCue(640);
+      toast.success(`All boots placed · Pot ${rupees(current.pot)}!`);
+    } catch (e) {
+      toast.error(friendly(e instanceof Error ? e.message : "Could not collect all boots."));
     }
   };
 
@@ -555,32 +578,56 @@ export function OfflineTable() {
               </div>
             </div>
 
-            {table.status === "ACTIVE" && turnPlayer && (
-              <div className="offline-turn-banner">
-                <span>NOW PLAYING</span>
-                <strong>{turnPlayer.name.toUpperCase()}</strong>
-                <span className="text-gold font-bold">{rupees(turnPlayer.balance)}</span>
+            <div className="arena-status-row">
+              <div className="round-banner arena-pill">
+                ROUND {String(table.round).padStart(2, "0")}
               </div>
-            )}
+              <div className="turn-banner arena-pill is-local">
+                <span>
+                  {table.status === "BOOTING"
+                    ? `MANDATORY BOOT · ${rupees(table.settings.boot)}`
+                    : table.status === "REVIEW"
+                      ? "SHOWDOWN · CHOOSE WINNER"
+                      : side
+                        ? "SIDESHOW"
+                        : turnPlayer
+                          ? `${turnPlayer.name.toUpperCase()}’S CHANCE · ${rupees(turnPlayer.balance)}`
+                          : "CENTER TABLE"}
+                </span>
+              </div>
+            </div>
 
             <div className="arena-board arena-stage">
-              <img src={tableUrl} alt="Teen Patti table" className="table-photo-bg" />
-              <div className="pot-box">
-                <div className="pot-chips">
-                  {CHIP_TONES.slice(
-                    0,
-                    Math.min(
-                      7,
-                      Math.max(3, Math.floor(table.pot / Math.max(1, table.settings.boot))),
-                    ),
-                  ).map((tone) => (
-                    <span className={tone} key={tone} />
-                  ))}
-                </div>
-                <div className="mini-title">TOTAL POT</div>
+              <img
+                className="arena-backdrop arena-table-art"
+                src={tableUrl}
+                alt="Teen Patti table"
+              />
+              <div className="pot pot-bet">
                 <div className="pot-total">{rupees(table.pot)}</div>
-                <div className="pot-sub">
-                  BOOT {rupees(table.settings.boot)} · STAKE {rupees(table.stake)}
+                <div className="chip-stack" key={table.pot}>
+                  {(() => {
+                    const basePot = Math.max(
+                      1,
+                      table.settings.boot * Math.max(2, visiblePlayers.length),
+                    );
+                    const ratio = Math.max(1, Math.floor(table.pot / basePot));
+                    const count =
+                      table.pot <= 0
+                        ? 0
+                        : Math.min(CHIP_TONES.length, 2 + Math.floor(Math.log2(ratio + 1)));
+                    return CHIP_TONES.slice(0, count).map((tone, idx) => (
+                      <div
+                        className={`chip-pile ${tone}`}
+                        key={tone}
+                        data-tier={Math.min(3, Math.floor((idx + ratio) / 2))}
+                      />
+                    ));
+                  })()}
+                </div>
+                <div className="pot-label">
+                  BOOT {rupees(table.settings.boot)} · BLIND {rupees(table.stake)} · SEEN{" "}
+                  {rupees(table.stake * 2)}
                 </div>
               </div>
               {visiblePlayers.map((p, i) => {
@@ -592,21 +639,29 @@ export function OfflineTable() {
                   top: `${topPct}%`,
                 } as CSSProperties;
                 const statusLabel =
-                  p.status === "FOLDED"
-                    ? "PACK"
-                    : p.status === "OUT"
-                      ? "OUT"
-                      : p.seen
-                        ? "SEEN"
-                        : "BLIND";
+                  table.status === "BOOTING" && p.status === "ACTIVE"
+                    ? p.bootPaid
+                      ? "BOOTED"
+                      : `BOOT ${rupees(table.settings.boot)}`
+                    : p.status === "FOLDED"
+                      ? "PACK"
+                      : p.status === "OUT"
+                        ? "OUT"
+                        : p.seen
+                          ? "SEEN"
+                          : "BLIND";
                 const badgeClass =
-                  p.status === "FOLDED"
-                    ? "pack"
-                    : p.status === "OUT"
-                      ? "out"
-                      : p.seen
-                        ? "seen"
-                        : "blind";
+                  table.status === "BOOTING" && p.status === "ACTIVE"
+                    ? p.bootPaid
+                      ? "ready"
+                      : "blind"
+                    : p.status === "FOLDED"
+                      ? "pack"
+                      : p.status === "OUT"
+                        ? "out"
+                        : p.seen
+                          ? "seen"
+                          : "blind";
                 return (
                   <button
                     type="button"
@@ -685,50 +740,53 @@ export function OfflineTable() {
             )}
 
             {table.status === "ACTIVE" && turnPlayer && !side && (
-              <div className="action-dock">
-                <Button
-                  variant="default"
-                  className="chaal-top-cta w-full"
-                  disabled={!legal.length}
-                  onClick={() => openModal("bet")}
-                >
-                  <Coins size={18} />
-                  <span>
-                    CHAAL · BET FOR {turnPlayer.name.toUpperCase()} ({rupees(legal[0] ?? 0)}+)
-                  </span>
-                </Button>
-                <div className="actions-grid-compact">
+              <div className="arena-actions-wrap">
+                <div className="arena-actions-stack">
                   <Button
                     variant="arena"
-                    data-tone="seen"
-                    disabled={turnPlayer.seen}
-                    onClick={() => dispatch("seen", turnPlayer.id)}
+                    data-tone="red"
+                    className="chaal-primary-btn"
+                    disabled={!legal.length}
+                    onClick={() => openModal("bet")}
                   >
-                    <Eye />
-                    {turnPlayer.seen ? "SEEN" : "UNBLIND"}
+                    <Coins />
+                    <span>
+                      CHAAL · {turnPlayer.name.toUpperCase()} ({rupees(legal[0] ?? 0)}+)
+                    </span>
                   </Button>
-                  <Button
-                    variant="arena"
-                    data-tone="blue"
-                    disabled={!canSideshow(table, turnPlayer.id)}
-                    onClick={() => dispatch("sideshow", turnPlayer.id)}
-                  >
-                    <Users />
-                    SIDESHOW
-                  </Button>
-                  <Button variant="arena" data-tone="pack" onClick={() => openModal("pack")}>
-                    <Flag />
-                    PACK
-                  </Button>
-                  <Button
-                    variant="arena"
-                    data-tone="show"
-                    disabled={!showCheck(table, turnPlayer.id).ok}
-                    onClick={() => dispatch("show", turnPlayer.id)}
-                  >
-                    <Spade />
-                    SHOW
-                  </Button>
+                  <div className="arena-actions">
+                    <Button
+                      variant="arena"
+                      data-tone={turnPlayer.seen ? "seen" : "default"}
+                      disabled={turnPlayer.seen}
+                      onClick={() => dispatch("seen", turnPlayer.id)}
+                    >
+                      {turnPlayer.seen ? <Eye /> : <EyeOff />}
+                      {turnPlayer.seen ? "SEEN" : "UNBLIND"}
+                    </Button>
+                    <Button
+                      variant="arena"
+                      data-tone="blue"
+                      disabled={!canSideshow(table, turnPlayer.id)}
+                      onClick={() => dispatch("sideshow", turnPlayer.id)}
+                    >
+                      <Users />
+                      SIDESHOW
+                    </Button>
+                    <Button variant="arena" data-tone="pack" onClick={() => openModal("pack")}>
+                      <Flag />
+                      PACK
+                    </Button>
+                    <Button
+                      variant="arena"
+                      data-tone="show"
+                      disabled={!showCheck(table, turnPlayer.id).ok}
+                      onClick={() => dispatch("show", turnPlayer.id)}
+                    >
+                      <Spade />
+                      SHOW
+                    </Button>
+                  </div>
                 </div>
               </div>
             )}
@@ -774,7 +832,11 @@ export function OfflineTable() {
                     type="button"
                     aria-pressed={includeBase}
                     className={`chaal-chip-pill chaal-base-pill ${includeBase ? "is-selected" : ""}`}
-                    onClick={() => setIncludeBase((v) => !v)}
+                    onClick={() => {
+                      setShowCustomChaal(false);
+                      setCustomChaalInput("");
+                      setIncludeBase((v) => !v);
+                    }}
                   >
                     Base {rupees(baseBet)}
                   </button>
@@ -789,11 +851,13 @@ export function OfflineTable() {
                       aria-pressed={activeChip}
                       disabled={!canAdd}
                       className={`chaal-chip-pill ${activeChip ? "is-selected" : ""}`}
-                      onClick={() =>
+                      onClick={() => {
+                        setShowCustomChaal(false);
+                        setCustomChaalInput("");
                         setSelectedRaises((prev) =>
                           prev.includes(n) ? prev.filter((item) => item !== n) : [...prev, n],
-                        )
-                      }
+                        );
+                      }}
                     >
                       {includeBase ? `+${rupees(n)}` : rupees(n)}
                     </button>
@@ -805,7 +869,13 @@ export function OfflineTable() {
                   className={`chaal-chip-pill ${showCustomChaal ? "is-selected" : ""}`}
                   onClick={() => {
                     setShowCustomChaal((v) => {
-                      if (v) setCustomChaalInput("");
+                      if (v) {
+                        setCustomChaalInput("");
+                        setIncludeBase(true);
+                      } else {
+                        setIncludeBase(false);
+                        setSelectedRaises([]);
+                      }
                       return !v;
                     });
                   }}
@@ -928,6 +998,50 @@ export function OfflineTable() {
                 <Check />
               </Button>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={table.status === "BOOTING" && modal === null} onOpenChange={() => undefined}>
+        <DialogContent className="glass-dialog max-h-[85vh] overflow-y-auto [&>button]:hidden">
+          <DialogTitle>
+            MANDATORY BASE BOOT · ROUND {String(table.round).padStart(2, "0")}
+          </DialogTitle>
+          <DialogDescription>
+            Each player must place the mandatory base boot before Turn 1 starts.
+          </DialogDescription>
+          <div className="boot-modal-banner">
+            <span>MANDATORY BASE BOOT</span>
+            <strong className="text-gold">{rupees(table.settings.boot)}</strong>
+            <small>
+              {activePlayers.filter((p) => p.bootPaid).length}/{activePlayers.length} players placed
+              boot
+            </small>
+          </div>
+          <div className="grid gap-2 mt-1">
+            {activePlayers.map((p) => (
+              <div className="boot-player-row" key={p.id}>
+                <div>
+                  <strong className="text-sm">{p.name}</strong>
+                  <small className="block text-xs text-muted-foreground">
+                    Balance: {rupees(p.balance)}
+                  </small>
+                </div>
+                {p.bootPaid ? (
+                  <span className="badge ready">PAID {rupees(table.settings.boot)}</span>
+                ) : (
+                  <Button size="sm" variant="outline" onClick={() => dispatch("boot", p.id)}>
+                    Place Boot · {rupees(table.settings.boot)}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+          {activePlayers.some((p) => !p.bootPaid) && (
+            <Button className="w-full hero-button mt-3" onClick={dispatchAllBoots}>
+              PLACE ALL BOOTS ({activePlayers.filter((p) => !p.bootPaid).length} ×{" "}
+              {rupees(table.settings.boot)}) <Check />
+            </Button>
           )}
         </DialogContent>
       </Dialog>

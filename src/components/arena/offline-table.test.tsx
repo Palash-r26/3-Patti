@@ -13,7 +13,7 @@ describe("OfflineTable center-table mode", () => {
     localStorage.clear();
   });
 
-  it("sets up a 4-player offline center table, plays turns locally, and persists state", () => {
+  it("sets up a 4-player offline center table, requires boot modal, and uses aligned arena classes", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root: Root = createRoot(container);
@@ -33,15 +33,29 @@ describe("OfflineTable center-table mode", () => {
       form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
-    expect(container.textContent).toContain("CENTER TABLE");
-    expect(container.textContent).toContain("NOW PLAYING");
+    // Starts in BOOTING with Mandatory Base Boot modal and aligned arena classes
+    expect(container.querySelector(".arena-table-art")).toBeTruthy();
+    expect(container.querySelector(".pot-bet")).toBeTruthy();
+    expect(container.querySelector(".arena-status-row")).toBeTruthy();
     expect(container.querySelectorAll(".seat-circle")).toHaveLength(4);
-    expect(container.textContent).toContain("TOTAL POT");
+    expect(document.body.textContent).toContain("MANDATORY BASE BOOT");
+
+    const placeAllBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("PLACE ALL BOOTS"),
+    );
+    expect(placeAllBtn).toBeTruthy();
+    act(() => {
+      placeAllBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
     expect(container.textContent).toContain("₹40");
+    expect(container.textContent).toContain("BLIND ₹10 · SEEN ₹20");
 
     const saved = localStorage.getItem("arena-offline-table-v1");
     expect(saved).toBeTruthy();
-    expect(JSON.parse(saved!).code).toBe("OFFLINE");
+    const parsed = JSON.parse(saved!);
+    expect(parsed.code).toBe("OFFLINE");
+    expect(parsed.status).toBe("ACTIVE");
 
     const unblindBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("UNBLIND"),

@@ -23,7 +23,12 @@ const act = (
   type: Parameters<typeof applyAction>[2]["type"],
   extra: Record<string, unknown> = {},
 ) => applyAction(s, id, { type, actionId: `a${++counter}`, ...extra }, 1000);
-const start = (n = 4) => act(lobby(n), "p0", "start");
+const payAllBoots = (state: State) => {
+  let s = state;
+  for (const p of active(s)) s = act(s, p.id, "boot");
+  return s;
+};
+const start = (n = 4) => payAllBoots(act(lobby(n), "p0", "start"));
 describe("Teen Patti engine", () => {
   it("defaults to 6 seats, ₹5000, ₹10 boot, ₹1000 cap and 60 seconds", () =>
     expect(defaults).toMatchObject({
@@ -47,11 +52,44 @@ describe("Teen Patti engine", () => {
     expect(() => act(s, "p0", "start")).toThrow("ILLEGAL_ACTION");
     expect(() => act(lobby(), "p1", "start")).toThrow("NOT_HOST");
   });
-  it("collects equal boot and conserves chips", () => {
-    const s = start();
-    expect(s.pot).toBe(40);
-    expect(s.players.map((p) => p.balance)).toEqual([4990, 4990, 4990, 4990]);
-    expect(chips(s)).toBe(20000);
+  it("requires mandatory boot from every player before bets start and conserves chips", () => {
+    let s = act(lobby(3), "p0", "start");
+    expect(s.status).toBe("BOOTING");
+    expect(s.pot).toBe(0);
+    expect(() => act(s, "p0", "bet", { amount: 10 })).toThrow("ILLEGAL_ACTION");
+    s = act(s, "p0", "boot");
+    expect(() => act(s, "p0", "boot")).toThrow("ILLEGAL_ACTION");
+    expect(s.status).toBe("BOOTING");
+    s = act(s, "p1", "boot");
+    expect(s.status).toBe("BOOTING");
+    s = act(s, "p2", "boot");
+    expect(s.status).toBe("ACTIVE");
+    expect(s.pot).toBe(30);
+    expect(s.players.map((p) => p.balance)).toEqual([4990, 4990, 4990]);
+    expect(chips(s)).toBe(15000);
+  });
+  it("3-player Seen/Blind cycle keeps Blind at half Seen and preserves Seen rate", () => {
+    let s = start(3);
+    s = act(s, "p0", "seen");
+    s = act(s, "p0", "bet", { amount: 100 });
+    expect(s.stake).toBe(50);
+    // Blind p1 pays exact half (50)
+    expect(getLegalBets(s, "p1")[0]).toBe(50);
+    s = act(s, "p1", "bet", { amount: 50 });
+    // Seen p2 sees cards and pays same base (100)
+    s = act(s, "p2", "seen");
+    expect(getLegalBets(s, "p2")[0]).toBe(100);
+    // Odd Seen bets are blocked while custom integer Blind bets double cleanly for Seen
+    expect(() => act(s, "p2", "bet", { amount: 125 })).toThrow("ILLEGAL_ACTION");
+    s = act(s, "p2", "bet", { amount: 100 });
+    expect(s.stake).toBe(50);
+    expect(getLegalBets(s, "p0")[0]).toBe(100);
+    s = act(s, "p0", "bet", { amount: 100 });
+    expect(getLegalBets(s, "p1")[0]).toBe(50);
+    s = act(s, "p1", "bet", { amount: 75 });
+    expect(s.stake).toBe(75);
+    expect(getLegalBets(s, "p2")[0]).toBe(150);
+    expect(chips(s)).toBe(15000);
   });
   it("blind bets allow 1x/2x and preset dropdown amounts; seen bets double minimum", () => {
     let s = start();
@@ -78,11 +116,13 @@ describe("Teen Patti engine", () => {
     if (p) p.balance = 9;
     expect(getLegalBets(s, "p0")).toEqual([]);
   });
-  it("rejects fractional, negative, non-preset, forged and out-of-turn bets", () => {
-    const s = start();
+  it("rejects fractional, negative, odd seen, forged and out-of-turn bets", () => {
+    let s = start();
     expect(() => act(s, "p1", "bet", { amount: 10 })).toThrow("NOT_YOUR_TURN");
-    for (const amount of [-1, 10.5, 5, 25, 9999])
+    for (const amount of [-1, 10.5, 5, 9999])
       expect(() => act(s, "p0", "bet", { amount })).toThrow("ILLEGAL_ACTION");
+    s = act(s, "p0", "seen");
+    expect(() => act(s, "p0", "bet", { amount: 25 })).toThrow("ILLEGAL_ACTION");
     expect(() => act(s, "forged", "pack")).toThrow("INVALID_SESSION");
   });
   it("action ids are idempotent", () => {
@@ -190,6 +230,10 @@ describe("Teen Patti engine", () => {
     expect(s.status).toBe("COMPLETED");
     s = act(s, "p0", "next");
     expect(s.round).toBe(2);
+    expect(s.status).toBe("BOOTING");
+    expect(s.pot).toBe(0);
+    s = payAllBoots(s);
+    expect(s.status).toBe("ACTIVE");
     expect(s.pot).toBe(20);
     expect(chips(s)).toBe(10000);
   });

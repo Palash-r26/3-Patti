@@ -3,7 +3,7 @@ export const SYSTEM_ACTOR = "SYSTEM" as const;
 export type PlayerStatus = "BLIND" | "SEEN" | "FOLDED" | "OUT";
 export type TieRule = "requesterLoses" | "split" | "hostDecides";
 export type RoundPhase =
-  "BETTING" | "SIDESHOW_PENDING" | "SIDESHOW_COMPARE" | "AWAITING_WINNER" | "COMPLETED";
+  "BOOTING" | "BETTING" | "SIDESHOW_PENDING" | "SIDESHOW_COMPARE" | "AWAITING_WINNER" | "COMPLETED";
 export interface EngineSettings {
   boot: number;
   maxStake: number;

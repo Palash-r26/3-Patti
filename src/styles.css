@@ -443,6 +443,40 @@
   letter-spacing: 0.04em;
   line-height: 1;
 }
+.boot-modal-banner {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklch, var(--primary) 45%, var(--border));
+  background: color-mix(in oklch, var(--primary) 12%, var(--card));
+}
+.boot-modal-banner span {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted-foreground);
+}
+.boot-modal-banner strong {
+  font-family: var(--font-display);
+  font-size: 40px;
+  line-height: 1;
+}
+.boot-modal-banner small {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.boot-player-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
 .brand {
   display: flex;
   align-items: center;

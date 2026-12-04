@@ -77,6 +77,11 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
     const redirectPath = getRoomRedirect(view, status, code);
     if (redirectPath) window.location.replace(redirectPath);
   }, [status, view, code]);
+  useEffect(() => {
+    if (status && status !== "ACTIVE" && (modal === "bet" || modal === "pack")) {
+      setModal(null);
+    }
+  }, [status, modal]);
   const visible = useMemo(() => (s ? s.players.filter((p) => !p.removed) : []), [s]);
   const legal = useMemo(() => (s ? getLegalBets(s, playerId) : []), [s, playerId]);
   const choosePlayers = useMemo(() => (s ? active(s) : []), [s]);
@@ -122,6 +127,8 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
   );
   const chaalValid = isLegalBet(s, playerId, totalChaal);
   const toggleRaisePreset = (value: number) => {
+    setShowCustomChaal(false);
+    setCustomChaalInput("");
     setSelectedRaises((prev) =>
       prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
     );
@@ -163,7 +170,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
     setDraft(s.settings);
     setModal(m);
   };
-  const liveGame = view === "game" && ["ACTIVE", "REVIEW"].includes(s.status);
+  const liveGame = view === "game" && ["BOOTING", "ACTIVE", "REVIEW"].includes(s.status);
   const toggleSound = () => {
     const v = !sound;
     setSound(v);
@@ -597,21 +604,23 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                 ROUND {String(s.round).padStart(2, "0")}
               </div>
               <div className={`turn-banner arena-pill ${myTurn ? "is-local" : "is-waiting"}`}>
-                {!myTurn && s.status === "ACTIVE" && !s.paused && (
+                {!myTurn && (s.status === "ACTIVE" || s.status === "BOOTING") && !s.paused && (
                   <Hourglass size={13} className="inline shrink-0" />
                 )}
                 <span>
-                  {s.paused
-                    ? "ARENA PAUSED"
-                    : s.status === "REVIEW"
-                      ? host
-                        ? "HOST · ANNOUNCE WINNER"
-                        : "WAITING FOR HOST"
-                      : side
-                        ? "SIDESHOW"
-                        : myTurn
-                          ? "YOUR CHANCE"
-                          : `WAITING FOR ${turn?.name.toUpperCase() ?? "PLAYER"}’S ACTION`}
+                  {s.status === "BOOTING"
+                    ? `MANDATORY BOOT · ${rupees(s.settings.boot)}`
+                    : s.paused
+                      ? "ARENA PAUSED"
+                      : s.status === "REVIEW"
+                        ? host
+                          ? "HOST · ANNOUNCE WINNER"
+                          : "WAITING FOR HOST"
+                        : side
+                          ? "SIDESHOW"
+                          : myTurn
+                            ? "YOUR CHANCE"
+                            : `WAITING FOR ${turn?.name.toUpperCase() ?? "PLAYER"}’S ACTION`}
                 </span>
               </div>
             </div>
@@ -641,7 +650,8 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                   })()}
                 </div>
                 <div className="pot-label">
-                  POT · BOOT {rupees(s.settings.boot)} · STAKE {rupees(s.stake)}
+                  BOOT {rupees(s.settings.boot)} · BLIND {rupees(s.stake)} · SEEN{" "}
+                  {rupees(s.stake * 2)}
                 </div>
               </div>
               {visible.map((p) => {
@@ -659,21 +669,29 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                 } as CSSProperties;
                 const isOnline = serverNow - p.lastSeen < 15000;
                 const statusLabel =
-                  p.status === "FOLDED"
-                    ? "PACK"
-                    : p.status === "OUT"
-                      ? "OUT"
-                      : p.seen
-                        ? "SEEN"
-                        : "BLIND";
+                  s.status === "BOOTING" && p.status === "ACTIVE"
+                    ? p.bootPaid
+                      ? "BOOTED"
+                      : `BOOT ${rupees(s.settings.boot)}`
+                    : p.status === "FOLDED"
+                      ? "PACK"
+                      : p.status === "OUT"
+                        ? "OUT"
+                        : p.seen
+                          ? "SEEN"
+                          : "BLIND";
                 const badgeClass =
-                  p.status === "FOLDED"
-                    ? "pack"
-                    : p.status === "OUT"
-                      ? "out"
-                      : p.seen
-                        ? "seen"
-                        : "blind";
+                  s.status === "BOOTING" && p.status === "ACTIVE"
+                    ? p.bootPaid
+                      ? "ready"
+                      : "blind"
+                    : p.status === "FOLDED"
+                      ? "pack"
+                      : p.status === "OUT"
+                        ? "out"
+                        : p.seen
+                          ? "seen"
+                          : "blind";
                 return (
                   <button
                     type="button"
@@ -1071,7 +1089,11 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                     type="button"
                     aria-pressed={includeBase}
                     className={`chaal-chip-pill chaal-base-pill ${includeBase ? "is-selected" : ""}`}
-                    onClick={() => setIncludeBase((v) => !v)}
+                    onClick={() => {
+                      setShowCustomChaal(false);
+                      setCustomChaalInput("");
+                      setIncludeBase((v) => !v);
+                    }}
                   >
                     Base {rupees(baseBet)}
                   </button>
@@ -1098,7 +1120,13 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                   className={`chaal-chip-pill ${showCustomChaal ? "is-selected" : ""}`}
                   onClick={() => {
                     setShowCustomChaal((v) => {
-                      if (v) setCustomChaalInput("");
+                      if (v) {
+                        setCustomChaalInput("");
+                        setIncludeBase(true);
+                      } else {
+                        setIncludeBase(false);
+                        setSelectedRaises([]);
+                      }
                       return !v;
                     });
                   }}
@@ -1281,6 +1309,51 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
                 <Check />
               </Button>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={s.status === "BOOTING" && me?.status === "ACTIVE" && modal === null}
+        onOpenChange={() => undefined}
+      >
+        <DialogContent className="glass-dialog max-h-[85vh] overflow-y-auto [&>button]:hidden">
+          <DialogTitle>MANDATORY BASE BOOT · ROUND {String(s.round).padStart(2, "0")}</DialogTitle>
+          <DialogDescription>
+            Every seated player must place the mandatory base boot before this match starts.
+          </DialogDescription>
+          <div className="boot-modal-banner">
+            <span>MANDATORY BASE BOOT</span>
+            <strong className="text-gold">{rupees(s.settings.boot)}</strong>
+            <small>
+              {choosePlayers.filter((p) => p.bootPaid).length}/{choosePlayers.length} players placed
+              boot
+            </small>
+          </div>
+          <div className="grid gap-2 mt-1">
+            {choosePlayers.map((p) => (
+              <div className="boot-player-row" key={p.id}>
+                <span className="font-semibold text-sm">
+                  {p.id === playerId ? `You (${p.name})` : p.name}
+                </span>
+                <span className={`badge ${p.bootPaid ? "ready" : ""}`}>
+                  {p.bootPaid ? `PAID ${rupees(s.settings.boot)}` : "PENDING"}
+                </span>
+              </div>
+            ))}
+          </div>
+          {!me?.bootPaid ? (
+            <Button
+              className="w-full hero-button mt-3"
+              disabled={pending || !connected}
+              onClick={() => void send("boot")}
+            >
+              {pending ? "Placing Boot…" : `PLACE BOOT · ${rupees(s.settings.boot)}`} <Check />
+            </Button>
+          ) : (
+            <p className="text-center text-xs text-muted-foreground mt-3">
+              Your mandatory base boot ({rupees(s.settings.boot)}) is in the pot. Waiting for other
+              players…
+            </p>
           )}
         </DialogContent>
       </Dialog>

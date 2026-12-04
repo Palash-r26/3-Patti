@@ -73,7 +73,6 @@ export function isLegalBetAmount(s: RoundState, playerId: string, amount: number
   return (
     amount >= minBet &&
     amount <= p.balance &&
-    ((amount - minBet) % 10 === 0 || amount % 10 === 0 || amount >= 500) &&
     (p.status === "BLIND" || amount % 2 === 0) &&
     stakeAfterBet(p.status, amount) <= s.settings.maxStake
   );

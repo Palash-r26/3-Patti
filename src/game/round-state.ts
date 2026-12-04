@@ -19,15 +19,17 @@ export function roundState(s: State): RoundState {
     pot: s.pot,
     currentStake: s.stake,
     phase:
-      s.status === "ACTIVE"
-        ? s.sideshow
-          ? s.sideshow.status === "PENDING"
-            ? "SIDESHOW_PENDING"
-            : "SIDESHOW_COMPARE"
-          : "BETTING"
-        : s.status === "REVIEW"
-          ? "AWAITING_WINNER"
-          : "COMPLETED",
+      s.status === "BOOTING"
+        ? "BOOTING"
+        : s.status === "ACTIVE"
+          ? s.sideshow
+            ? s.sideshow.status === "PENDING"
+              ? "SIDESHOW_PENDING"
+              : "SIDESHOW_COMPARE"
+            : "BETTING"
+          : s.status === "REVIEW"
+            ? "AWAITING_WINNER"
+            : "COMPLETED",
     paused: s.paused,
     turnPlayerId: s.turn || null,
     turnNumber: s.turnNumber,

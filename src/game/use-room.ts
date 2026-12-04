@@ -110,10 +110,17 @@ function notifyStateChanges(
           );
         }
       } else if (ev.type === "start" || ev.type === "next") {
-        toast.success(`Round ${state.round} started · Boot ${rupees(state.settings.boot)}`, {
+        toast.success(`Round ${state.round} opened · Place Boot ${rupees(state.settings.boot)}`, {
           id: "round-alert",
         });
         vibrateIfAllowed(40);
+      } else if (ev.type === "boot") {
+        if (state.status === "ACTIVE") {
+          toast.success(`All boots in · Pot ${rupees(state.pot)}!`, { id: "round-alert" });
+          vibrateIfAllowed(50);
+        } else {
+          toast(`${playerName(ev.actor)} placed Boot ${rupees(state.settings.boot)}`);
+        }
       } else if (ev.type === "pause") {
         toast("Arena paused by host", { id: "pause-alert" });
       } else if (ev.type === "resume") {
@@ -159,10 +166,7 @@ export function useRoom(code: string) {
   const accept = useCallback((result: { state: State; playerId: string; serverNow?: number }) => {
     if (typeof result.serverNow === "number" && Number.isFinite(result.serverNow)) {
       const nextOffset = result.serverNow - Date.now();
-      if (
-        clockOffsetRef.current === null ||
-        Math.abs(nextOffset - clockOffsetRef.current) > 1000
-      ) {
+      if (clockOffsetRef.current === null || Math.abs(nextOffset - clockOffsetRef.current) > 1000) {
         clockOffsetRef.current = nextOffset;
         setClockOffset(nextOffset);
       }
@@ -251,7 +255,11 @@ export function useRoom(code: string) {
     const scheduleNext = () => {
       if (stopped) return;
       const delay =
-        roomStatus.current === "ACTIVE" || roomStatus.current === "REVIEW" ? 800 : 1500;
+        roomStatus.current === "BOOTING" ||
+        roomStatus.current === "ACTIVE" ||
+        roomStatus.current === "REVIEW"
+          ? 800
+          : 1500;
       timer = setTimeout(() => {
         if (typeof document === "undefined" || document.visibilityState !== "hidden") {
           void refresh();

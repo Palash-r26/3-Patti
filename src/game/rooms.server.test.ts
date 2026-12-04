@@ -470,6 +470,27 @@ describe("enterRoom idempotency", () => {
       now + 20_000,
     );
     expect([host.playerId, friend.playerId]).toContain(started.state.turn);
+    expect(started.state.status).toBe("BOOTING");
+    await handleRoomAction(
+      {
+        code: host.state.code,
+        token: host.token,
+        actionId: crypto.randomUUID(),
+        type: "boot",
+      },
+      db,
+      now + 20_000,
+    );
+    await handleRoomAction(
+      {
+        code: host.state.code,
+        token: friend.token,
+        actionId: crypto.randomUUID(),
+        type: "boot",
+      },
+      db,
+      now + 20_000,
+    );
     const nonTurnPoller = started.state.turn === friend.playerId ? host : friend;
 
     const afterExpiry = now + 40_000;

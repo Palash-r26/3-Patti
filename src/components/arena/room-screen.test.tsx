@@ -260,7 +260,7 @@ describe("RoomScreen lobby/game redirects", () => {
     ]);
     const otherPill = pills.find((b) => b.textContent === "Other") as HTMLButtonElement | undefined;
     expect(otherPill).toBeTruthy();
-    // Clicking Other opens a numeric-only box and blocks amounts exceeding balance
+    // Clicking Other opens a numeric-only box with exact total (not Base + Other) and blocks > balance
     act(() => {
       otherPill!.click();
     });
@@ -268,6 +268,12 @@ describe("RoomScreen lobby/game redirects", () => {
       'input[aria-label="Custom chaal amount"]',
     ) as HTMLInputElement | null;
     expect(customInput).toBeTruthy();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(customInput, "100");
+      customInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Place Chaal ₹100");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setter.call(customInput, "9999");
@@ -484,6 +490,26 @@ describe("RoomScreen lobby/game redirects", () => {
     expect(lobbyHtml.indexOf("lobby-share-hero")).toBeLessThan(
       lobbyHtml.indexOf("lobby-waiting-card"),
     );
+
+    // BOOTING phase opens Mandatory Base Boot modal
+    const bootingState = {
+      ...makeState("BOOTING"),
+      players: state.players.map((p) => ({ ...p, bootPaid: false })),
+    };
+    useRoomMock.mockReturnValue({
+      state: bootingState,
+      playerId: "p1",
+      error: "",
+      pending: false,
+      connected: true,
+      clockOffset: 0,
+      send: vi.fn(),
+    });
+    act(() => {
+      root.render(<RoomScreen code="ABCDEF" view="game" />);
+    });
+    expect(document.body.textContent).toContain("MANDATORY BASE BOOT");
+    expect(document.body.textContent).toContain("PLACE BOOT · ₹10");
 
     // Loading state renders 3 center cards with revolving dashed ring
     useRoomMock.mockReturnValue({

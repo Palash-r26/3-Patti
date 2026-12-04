@@ -29,6 +29,7 @@ export type Player = {
   balance: number;
   ready: boolean;
   seen: boolean;
+  bootPaid?: boolean;
   status: "ACTIVE" | "FOLDED" | "OUT";
   contribution: number;
   removed: boolean;
@@ -60,7 +61,7 @@ export type State = {
   host: string;
   settings: Settings;
   players: Player[];
-  status: "LOBBY" | "ACTIVE" | "REVIEW" | "COMPLETED" | "CLOSED";
+  status: "LOBBY" | "BOOTING" | "ACTIVE" | "REVIEW" | "COMPLETED" | "CLOSED";
   round: number;
   pot: number;
   stake: number;
@@ -115,6 +116,7 @@ export const actionSchema = z
       "ready",
       "settings",
       "start",
+      "boot",
       "seen",
       "bet",
       "pack",
@@ -169,7 +171,7 @@ export function getRoomRedirect(
   code: string,
 ): string | null {
   if (!status) return null;
-  if (view === "lobby" && ["ACTIVE", "REVIEW", "COMPLETED"].includes(status)) {
+  if (view === "lobby" && ["BOOTING", "ACTIVE", "REVIEW", "COMPLETED"].includes(status)) {
     return `/game/${code}`;
   }
   if (view === "game" && status === "LOBBY") {
