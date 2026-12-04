@@ -34,6 +34,7 @@ import {
   showCheck,
 } from "@/game/engine";
 import { splitPot } from "@/game/money";
+import { CHAAL_PRESETS } from "@/game/betting";
 import {
   defaults,
   MAX_SIDESHOW_FURTHER_REQUESTS,
@@ -107,7 +108,9 @@ export function OfflineTable() {
   const [modal, setModal] = useState<OfflineModal>(null);
   const [selectedId, setSelectedId] = useState("");
   const [tiedTargets, setTiedTargets] = useState<string[]>([]);
-  const [selectedChaal, setSelectedChaal] = useState<number>(0);
+  const [includeBase, setIncludeBase] = useState(true);
+  const [baseLocked, setBaseLocked] = useState(false);
+  const [selectedChips, setSelectedChips] = useState<number[]>([]);
   const [showCustomChaal, setShowCustomChaal] = useState(false);
   const [customChaalInput, setCustomChaalInput] = useState("");
   const [sound, setSound] = useState(false);
@@ -235,7 +238,9 @@ export function OfflineTable() {
       setSelectedId(focusPlayerId);
     }
     setTiedTargets(m === "tie" && table ? active(table).map((p) => p.id) : []);
-    setSelectedChaal(legal[0] ?? 0);
+    setIncludeBase(true);
+    setBaseLocked(false);
+    setSelectedChips([]);
     setShowCustomChaal(false);
     setCustomChaalInput("");
     setModal(m);
@@ -436,9 +441,20 @@ export function OfflineTable() {
   const result = table.results.at(-1);
   const selectedPlayer = visiblePlayers.find((p) => p.id === selectedId);
   const baseBet = legal[0] ?? 0;
+  const chipsSum = selectedChips.reduce((sum, n) => sum + n, 0);
   const customChaalValue =
     showCustomChaal && customChaalInput.length > 0 ? Number(customChaalInput) : 0;
-  const totalChaal = showCustomChaal ? customChaalValue : selectedChaal;
+  const totalChaal = showCustomChaal ? customChaalValue : (includeBase ? baseBet : 0) + chipsSum;
+  const toggleChaalChip = (n: number) => {
+    setShowCustomChaal(false);
+    setCustomChaalInput("");
+    if (!baseLocked && baseBet <= 500) {
+      setIncludeBase(false);
+    }
+    setSelectedChips((prev) =>
+      prev.includes(n) ? prev.filter((item) => item !== n) : [...prev, n],
+    );
+  };
   const exceedsBalance = totalChaal > (turnPlayer?.balance ?? 0);
   const exceedsMaxStake = Boolean(
     turnPlayer && (turnPlayer.seen ? totalChaal / 2 : totalChaal) > table.settings.maxStake,
@@ -874,21 +890,34 @@ export function OfflineTable() {
           {modal === "bet" && turnPlayer && (
             <div className="chaal-picker">
               <div className="chaal-chip-toggles" role="group" aria-label="Select chaal amount">
-                {legal.map((n, idx) => {
-                  const isActiveChip = !showCustomChaal && selectedChaal === n;
+                {baseBet > 0 && (
+                  <button
+                    type="button"
+                    aria-pressed={!showCustomChaal && includeBase}
+                    className={`chaal-chip-pill chaal-base-pill ${!showCustomChaal && includeBase ? "is-selected" : ""}`}
+                    onClick={() => {
+                      setShowCustomChaal(false);
+                      setCustomChaalInput("");
+                      setBaseLocked(true);
+                      setIncludeBase((v) => !v);
+                    }}
+                  >
+                    Match {rupees(baseBet)}
+                  </button>
+                )}
+                {CHAAL_PRESETS.map((n) => {
+                  const activeChip = !showCustomChaal && selectedChips.includes(n);
+                  const canAdd = activeChip || n <= (turnPlayer?.balance ?? 0);
                   return (
                     <button
                       type="button"
                       key={n}
-                      aria-pressed={isActiveChip}
-                      className={`chaal-chip-pill ${idx === 0 ? "chaal-base-pill" : ""} ${isActiveChip ? "is-selected" : ""}`}
-                      onClick={() => {
-                        setShowCustomChaal(false);
-                        setCustomChaalInput("");
-                        setSelectedChaal(n);
-                      }}
+                      aria-pressed={activeChip}
+                      disabled={!canAdd}
+                      className={`chaal-chip-pill ${activeChip ? "is-selected" : ""}`}
+                      onClick={() => toggleChaalChip(n)}
                     >
-                      {idx === 0 ? `Match ${rupees(n)}` : rupees(n)}
+                      {rupees(n)}
                     </button>
                   );
                 })}
@@ -900,7 +929,13 @@ export function OfflineTable() {
                     setShowCustomChaal((v) => {
                       if (v) {
                         setCustomChaalInput("");
-                        setSelectedChaal(baseBet);
+                        setIncludeBase(true);
+                        setBaseLocked(false);
+                        setSelectedChips([]);
+                      } else {
+                        setIncludeBase(false);
+                        setBaseLocked(false);
+                        setSelectedChips([]);
                       }
                       return !v;
                     });
@@ -925,12 +960,40 @@ export function OfflineTable() {
                 </div>
               )}
               <div className="chaal-selected-note">
-                <span>
-                  Chaal selected:{" "}
-                  <strong className={chaalValid ? "text-gold" : "text-primary"}>
-                    {rupees(totalChaal)}
-                  </strong>
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    Chaal selected:{" "}
+                    <strong className={chaalValid ? "text-gold" : "text-primary"}>
+                      {rupees(totalChaal)}
+                    </strong>
+                    {selectedChips.length > 0 && !showCustomChaal && (
+                      <small className="ml-2 text-muted-foreground">
+                        (
+                        {[...(includeBase && baseBet > 0 ? [baseBet] : []), ...selectedChips]
+                          .map((n) => rupees(n))
+                          .join(" + ")}
+                        )
+                      </small>
+                    )}
+                  </span>
+                  {(selectedChips.length > 0 || showCustomChaal || !includeBase) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => {
+                        setIncludeBase(true);
+                        setBaseLocked(false);
+                        setSelectedChips([]);
+                        setShowCustomChaal(false);
+                        setCustomChaalInput("");
+                      }}
+                    >
+                      Reset
+                    </Button>
+                  )}
+                </div>
                 {!chaalValid && totalChaal > 0 && (
                   <small className="block text-primary mt-1">
                     {exceedsBalance

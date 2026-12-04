@@ -253,7 +253,7 @@ describe("RoomScreen lobby/game redirects", () => {
     expect(document.body.querySelector('select[aria-label="Select chaal amount"]')).toBeNull();
     const pills = Array.from(document.body.querySelectorAll(".chaal-chip-pill"));
     const directValues = pills
-      .filter((b) => b.textContent !== "Other")
+      .filter((b) => !b.classList.contains("chaal-base-pill") && b.textContent !== "Other")
       .map((b) => Number((b.textContent ?? "").replace(/[^0-9]/g, "")));
     expect(directValues).toEqual([
       10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 250, 300, 400, 500,
@@ -283,16 +283,20 @@ describe("RoomScreen lobby/game redirects", () => {
     act(() => {
       otherPill!.click();
     });
-    // Clicking ₹200 chip selects direct ₹200 (never adding Base ₹10)
+    // Multi-selecting ₹200 and ₹90 sums ONLY selected chips (₹290), without adding Base ₹10
     const chip200 = pills.find((b) => b.textContent?.trim() === "₹200") as
       HTMLButtonElement | undefined;
+    const chip90 = pills.find((b) => b.textContent?.trim() === "₹90") as
+      HTMLButtonElement | undefined;
     expect(chip200).toBeTruthy();
+    expect(chip90).toBeTruthy();
     act(() => {
       chip200!.click();
+      chip90!.click();
     });
-    expect(document.body.textContent).toContain("Place Chaal ₹200");
+    expect(document.body.textContent).toContain("Place Chaal ₹290");
 
-    // When stake is 290, player sees Match ₹290 + direct ₹300/₹400/₹500/₹580 without adding 290 on top
+    // When stake is 200 (after P1 bet 200), P2 selecting ₹200 + ₹90 yields exact ₹290 (never adding Base 200)
     const closeChaalBtn = Array.from(document.body.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Cancel",
     );
@@ -301,7 +305,7 @@ describe("RoomScreen lobby/game redirects", () => {
     });
     const raisedState = {
       ...state,
-      stake: 290,
+      stake: 200,
       turn: "p1",
     };
     useRoomMock.mockReturnValue({
@@ -320,15 +324,17 @@ describe("RoomScreen lobby/game redirects", () => {
     act(() => {
       highChaalBtn!.click();
     });
-    expect(document.body.textContent).toContain("Match ₹290");
-    const chip300 = Array.from(document.body.querySelectorAll(".chaal-chip-pill")).find(
-      (b) => b.textContent?.trim() === "₹300",
-    ) as HTMLButtonElement | undefined;
-    expect(chip300).toBeTruthy();
+    expect(document.body.textContent).toContain("Match ₹200");
+    const modalPills = Array.from(document.body.querySelectorAll(".chaal-chip-pill"));
+    const raised200 = modalPills.find((b) => b.textContent?.trim() === "₹200") as
+      HTMLButtonElement | undefined;
+    const raised90 = modalPills.find((b) => b.textContent?.trim() === "₹90") as
+      HTMLButtonElement | undefined;
     act(() => {
-      chip300!.click();
+      raised200!.click();
+      raised90!.click();
     });
-    expect(document.body.textContent).toContain("Place Chaal ₹300");
+    expect(document.body.textContent).toContain("Place Chaal ₹290");
 
     // In REVIEW state, only host sees ANNOUNCE WINNER; non-host waits for host
     const reviewState = structuredClone(state);
