@@ -495,6 +495,7 @@ describe("RoomScreen lobby/game redirects", () => {
     );
 
     // BOOTING phase opens Mandatory Base Boot modal
+    const bootingSend = vi.fn().mockResolvedValue(true);
     const bootingState = {
       ...makeState("BOOTING"),
       players: state.players.map((p) => ({ ...p, bootPaid: false })),
@@ -506,13 +507,27 @@ describe("RoomScreen lobby/game redirects", () => {
       pending: false,
       connected: true,
       clockOffset: 0,
-      send: vi.fn(),
+      send: bootingSend,
     });
     act(() => {
       root.render(<RoomScreen code="ABCDEF" view="game" />);
     });
+    const bootDialog = document.body.querySelector('[role="dialog"]');
+    expect(bootDialog).toBeTruthy();
+    expect(bootDialog?.className).not.toContain("[&>button]:hidden");
     expect(document.body.textContent).toContain("MANDATORY BASE BOOT");
-    expect(document.body.textContent).toContain("PLACE BOOT · ₹10");
+    const placeItHeroBtn = Array.from(bootDialog?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("PLACE IT · ₹10"),
+    );
+    const placeItRowBtn = Array.from(bootDialog?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Place it · ₹10"),
+    );
+    expect(placeItHeroBtn).toBeTruthy();
+    expect(placeItRowBtn).toBeTruthy();
+    act(() => {
+      placeItHeroBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(bootingSend).toHaveBeenCalledWith("boot");
 
     // In >3 player round after decline, SIDESHOW modal opens and disables rejected player
     const rechooseState = {

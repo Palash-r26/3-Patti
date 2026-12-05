@@ -17,7 +17,6 @@ import {
   Trophy,
   Scale,
   Check,
-  Undo2,
   ShieldCheck,
   Volume2,
   VolumeX,
@@ -579,17 +578,6 @@ export function OfflineTable() {
               </span>
               <div className="arena-live-right">
                 <span className="role-pill">ROUND {String(table.round).padStart(2, "0")}</span>
-                {table.status === "ACTIVE" && table.undo && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="sound-toggle h-7 px-2 text-xs gap-1"
-                    onClick={() => dispatch("undo", table.host)}
-                    title="Undo last action"
-                  >
-                    <Undo2 size={12} /> Undo
-                  </Button>
-                )}
                 <Button
                   size="sm"
                   variant="outline"
@@ -1098,7 +1086,7 @@ export function OfflineTable() {
       </Dialog>
 
       <Dialog open={table.status === "BOOTING" && modal === null} onOpenChange={() => undefined}>
-        <DialogContent className="glass-dialog max-h-[85vh] overflow-y-auto [&>button]:hidden">
+        <DialogContent hideCloseButton className="glass-dialog max-h-[85vh] overflow-y-auto">
           <DialogTitle>
             MANDATORY BASE BOOT · ROUND {String(table.round).padStart(2, "0")}
           </DialogTitle>
@@ -1113,7 +1101,13 @@ export function OfflineTable() {
               boot
             </small>
           </div>
-          <div className="grid gap-2 mt-1">
+          {activePlayers.some((p) => !p.bootPaid) && (
+            <Button className="w-full hero-button mt-2" onClick={dispatchAllBoots}>
+              PLACE ALL BOOTS ({activePlayers.filter((p) => !p.bootPaid).length} ×{" "}
+              {rupees(table.settings.boot)}) <Check />
+            </Button>
+          )}
+          <div className="grid gap-2 mt-2">
             {activePlayers.map((p) => (
               <div className="boot-player-row" key={p.id}>
                 <div>
@@ -1126,18 +1120,12 @@ export function OfflineTable() {
                   <span className="badge ready">PAID {rupees(table.settings.boot)}</span>
                 ) : (
                   <Button size="sm" variant="outline" onClick={() => dispatch("boot", p.id)}>
-                    Place Boot · {rupees(table.settings.boot)}
+                    Place it · {rupees(table.settings.boot)}
                   </Button>
                 )}
               </div>
             ))}
           </div>
-          {activePlayers.some((p) => !p.bootPaid) && (
-            <Button className="w-full hero-button mt-3" onClick={dispatchAllBoots}>
-              PLACE ALL BOOTS ({activePlayers.filter((p) => !p.bootPaid).length} ×{" "}
-              {rupees(table.settings.boot)}) <Check />
-            </Button>
-          )}
         </DialogContent>
       </Dialog>
     </Shell>

@@ -38,7 +38,11 @@ describe("OfflineTable center-table mode", () => {
     expect(container.querySelector(".pot-bet")).toBeTruthy();
     expect(container.querySelector(".arena-status-row")).toBeTruthy();
     expect(container.querySelectorAll(".seat-circle")).toHaveLength(4);
+    const bootDialog = document.body.querySelector('[role="dialog"]');
+    expect(bootDialog).toBeTruthy();
+    expect(bootDialog?.className).not.toContain("[&>button]:hidden");
     expect(document.body.textContent).toContain("MANDATORY BASE BOOT");
+    expect(document.body.textContent).toContain("Place it · ₹10");
 
     const placeAllBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("PLACE ALL BOOTS"),
@@ -65,6 +69,7 @@ describe("OfflineTable center-table mode", () => {
       unblindBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(container.textContent).toContain("SEEN");
+    expect(container.textContent).not.toContain("Undo");
 
     const sideshowBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("SIDESHOW"),

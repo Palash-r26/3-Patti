@@ -1411,7 +1411,7 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
         open={s.status === "BOOTING" && me?.status === "ACTIVE" && modal === null}
         onOpenChange={() => undefined}
       >
-        <DialogContent className="glass-dialog max-h-[85vh] overflow-y-auto [&>button]:hidden">
+        <DialogContent hideCloseButton className="glass-dialog max-h-[85vh] overflow-y-auto">
           <DialogTitle>MANDATORY BASE BOOT · ROUND {String(s.round).padStart(2, "0")}</DialogTitle>
           <DialogDescription>
             Every seated player must place the mandatory base boot before this match starts.
@@ -1424,32 +1424,42 @@ export function RoomScreen({ code, view }: { code: string; view: "lobby" | "game
               boot
             </small>
           </div>
-          <div className="grid gap-2 mt-1">
+          {!me?.bootPaid ? (
+            <Button
+              className="w-full hero-button mt-2"
+              disabled={pending || !connected}
+              onClick={() => void send("boot")}
+            >
+              {pending ? "Placing…" : `PLACE IT · ${rupees(s.settings.boot)}`} <Check />
+            </Button>
+          ) : (
+            <p className="text-center text-xs text-muted-foreground mt-2">
+              Your mandatory base boot ({rupees(s.settings.boot)}) is in the pot. Waiting for other
+              players…
+            </p>
+          )}
+          <div className="grid gap-2 mt-2">
             {choosePlayers.map((p) => (
               <div className="boot-player-row" key={p.id}>
                 <span className="font-semibold text-sm">
                   {p.id === playerId ? `You (${p.name})` : p.name}
                 </span>
-                <span className={`badge ${p.bootPaid ? "ready" : ""}`}>
-                  {p.bootPaid ? `PAID ${rupees(s.settings.boot)}` : "PENDING"}
-                </span>
+                {p.bootPaid ? (
+                  <span className="badge ready">PAID {rupees(s.settings.boot)}</span>
+                ) : p.id === playerId ? (
+                  <Button
+                    size="sm"
+                    disabled={pending || !connected}
+                    onClick={() => void send("boot")}
+                  >
+                    Place it · {rupees(s.settings.boot)}
+                  </Button>
+                ) : (
+                  <span className="badge">PENDING</span>
+                )}
               </div>
             ))}
           </div>
-          {!me?.bootPaid ? (
-            <Button
-              className="w-full hero-button mt-3"
-              disabled={pending || !connected}
-              onClick={() => void send("boot")}
-            >
-              {pending ? "Placing Boot…" : `PLACE BOOT · ${rupees(s.settings.boot)}`} <Check />
-            </Button>
-          ) : (
-            <p className="text-center text-xs text-muted-foreground mt-3">
-              Your mandatory base boot ({rupees(s.settings.boot)}) is in the pot. Waiting for other
-              players…
-            </p>
-          )}
         </DialogContent>
       </Dialog>
     </Shell>
